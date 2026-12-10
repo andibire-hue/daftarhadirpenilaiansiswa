@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx';
-import { ClassGrade } from '../types';
+import { ClassGrade, SchoolInfo } from '../types';
 import {
   ATTACHED_KELAS_6_CP_ROWS,
   CURRICULUM_FIXED_INFO,
@@ -22,16 +22,25 @@ const TEMPLATE_CLASS_SPECS: TemplateClassSpec[] = [
   { kelas: 'Kelas 6', num: 6, cpSheet: 'CP (6)', atpSheet: 'ATP (6)' },
 ];
 
-export function downloadCurriculumTemplateExcel(): void {
+export function downloadCurriculumTemplateExcel(schoolInfo?: Partial<SchoolInfo> | null): void {
   const wb = XLSX.utils.book_new();
+  const activeSchoolName = schoolInfo?.schoolName?.trim() || CURRICULUM_FIXED_INFO.schoolName;
+  const activeSubject = schoolInfo?.subject?.trim() || CURRICULUM_FIXED_INFO.subject;
+  const activeYear = schoolInfo?.academicYear?.trim() || CURRICULUM_FIXED_INFO.academicYear;
+  const activeSemester = schoolInfo?.semester
+    ? schoolInfo.semester === 'Genap'
+      ? '2 (Genap)'
+      : '1 (Ganjil)'
+    : CURRICULUM_FIXED_INFO.semester;
+  const activeTeacher = schoolInfo?.teacherName?.trim() || CURRICULUM_FIXED_INFO.teacherName;
 
   // 1. Sheet PETUNJUK (otomatis dilewati oleh parser saat upload)
   const guideRows: (string | number)[][] = [
     ['TEMPLATE PENGISIAN CP & ATP PJOK TERPADU KELAS 1 - 6'],
-    [`Satuan Pendidikan : ${CURRICULUM_FIXED_INFO.schoolName}`],
-    [`Mata Pelajaran    : ${CURRICULUM_FIXED_INFO.subject}`],
-    [`Tahun Ajaran      : ${CURRICULUM_FIXED_INFO.academicYear} (Semester ${CURRICULUM_FIXED_INFO.semester})`],
-    [`Guru Pengampu     : ${CURRICULUM_FIXED_INFO.teacherName}`],
+    [`Satuan Pendidikan : ${activeSchoolName}`],
+    [`Mata Pelajaran    : ${activeSubject}`],
+    [`Tahun Ajaran      : ${activeYear} (Semester ${activeSemester})`],
+    [`Guru Pengampu     : ${activeTeacher}`],
     [''],
     ['A. ATURAN PENAMAAN SHEET (JANGAN DIUBAH)'],
     ['Kelas', 'Fase', 'Nama Sheet CP', 'Nama Sheet ATP', 'Keterangan'],
@@ -82,11 +91,11 @@ export function downloadCurriculumTemplateExcel(): void {
     // Sheet CP
     const cpRows: (string | number)[][] = [
       ['CAPAIAN PEMBELAJARAN (CP) PJOK', '', ''],
-      ['Satuan Pendidikan', `: ${CURRICULUM_FIXED_INFO.schoolName}`, ''],
-      ['Mata Pelajaran', `: ${CURRICULUM_FIXED_INFO.subject}`, ''],
+      ['Satuan Pendidikan', `: ${activeSchoolName}`, ''],
+      ['Mata Pelajaran', `: ${activeSubject}`, ''],
       ['Fase / Kelas', `: ${fase.replace('Fase ', '')} / ${spec.num}`, ''],
-      ['Tahun Ajaran', `: ${CURRICULUM_FIXED_INFO.academicYear}`, ''],
-      ['Semester', `: ${CURRICULUM_FIXED_INFO.semester}`, ''],
+      ['Tahun Ajaran', `: ${activeYear}`, ''],
+      ['Semester', `: ${activeSemester}`, ''],
       ['', '', ''],
       ['No', 'Elemen', 'Capaian Pembelajaran'],
     ];
@@ -108,11 +117,11 @@ export function downloadCurriculumTemplateExcel(): void {
     // Sheet ATP (5 kolom utama pengisian: Elemen, Capaian Pembelajaran, Tujuan Pembelajaran, Lingkup Materi, Alokasi Waktu (JP) + No)
     const atpRows: (string | number)[][] = [
       ['ALUR TUJUAN PEMBELAJARAN (ATP) PJOK', '', '', '', '', ''],
-      ['Satuan Pendidikan', `: ${CURRICULUM_FIXED_INFO.schoolName}`, '', '', '', ''],
-      ['Mata Pelajaran', `: ${CURRICULUM_FIXED_INFO.subject}`, '', '', '', ''],
+      ['Satuan Pendidikan', `: ${activeSchoolName}`, '', '', '', ''],
+      ['Mata Pelajaran', `: ${activeSubject}`, '', '', '', ''],
       ['Fase / Kelas', `: ${fase.replace('Fase ', '')} / ${spec.num}`, '', '', '', ''],
-      ['Tahun Ajaran', `: ${CURRICULUM_FIXED_INFO.academicYear}`, '', '', '', ''],
-      ['Semester', `: ${CURRICULUM_FIXED_INFO.semester}`, '', '', '', ''],
+      ['Tahun Ajaran', `: ${activeYear}`, '', '', '', ''],
+      ['Semester', `: ${activeSemester}`, '', '', '', ''],
       ['', '', '', '', '', ''],
       [
         'No',

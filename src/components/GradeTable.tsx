@@ -45,7 +45,7 @@ interface GradeTableProps {
   onExportExcel: () => void;
   onExportCsv: () => void;
   onPrint?: () => void;
-  onResetClassData: () => void;
+  onResetClassData?: () => void;
   onClearClassData?: () => void;
   onOpenSelfRegistration?: () => void;
   onOpenUploadModal?: () => void;
@@ -269,15 +269,17 @@ export const GradeTable: React.FC<GradeTableProps> = ({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={onResetClassData}
-            className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-500 hover:text-slate-700 transition-colors cursor-pointer"
-            title="Muat ulang contoh data siswa SDN Lokojuli"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">Reset Contoh</span>
-          </button>
+          {onResetClassData && (
+            <button
+              type="button"
+              onClick={onResetClassData}
+              className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-500 hover:text-slate-700 transition-colors cursor-pointer"
+              title="Muat ulang contoh data siswa SDN Lokojuli"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Reset Contoh</span>
+            </button>
+          )}
 
           {onClearClassData && students.length > 0 && (
             <button

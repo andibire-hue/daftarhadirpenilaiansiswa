@@ -51,6 +51,7 @@ export interface ClassAttendanceSession {
 
 export interface SchoolInfo {
   schoolName: string;
+  npsn?: string;
   subject: string;
   teacherName: string;
   teacherNip: string;
@@ -59,6 +60,17 @@ export interface SchoolInfo {
   academicYear: string;
   semester: 'Ganjil' | 'Genap';
   kktp: number; // Kriteria Ketercapaian Tujuan Pembelajaran / KKM
+  pinHash?: string; // Hash SHA-256 PIN masuk sekolah (opsional, untuk proteksi data antar sekolah)
+}
+
+export interface SavedSchoolEntry {
+  workspaceId: string;
+  schoolName: string;
+  teacherName: string;
+  npsn?: string;
+  hasPin: boolean;
+  verifiedPinHash?: string;
+  lastAccessedAt: string;
 }
 
 export type FasePembelajaran = 'Fase A' | 'Fase B' | 'Fase C';

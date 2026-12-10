@@ -2,6 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocs,
   onSnapshot,
   query,
@@ -18,11 +19,15 @@ import {
   ClassGrade,
   ClassTpDefinition,
   CurriculumStoreState,
+  SavedSchoolEntry,
   SchoolInfo,
   StudentGrade,
 } from '../types';
 import {
   createInitialTpDefinitionsMap,
+  createNeutralSchoolInfo,
+  DEFAULT_WORKSPACE_ID,
+  initializeLocalSchoolWorkspace,
   loadAllTpDefinitions,
   loadClassAttendance,
   loadClassGrades,
@@ -34,15 +39,23 @@ import {
   saveSchoolInfo,
 } from './storage';
 import { loadCurriculumStore, saveCurriculumStore } from './curriculumStorage';
-import { ALL_CURRICULUM_CLASSES } from './curriculumGenerator';
+import {
+  ALL_CURRICULUM_CLASSES,
+  createInitialCurriculumStore,
+} from './curriculumGenerator';
 import {
   calculateTpAverageFromList,
   getTpListFromDefinition,
   MAX_TP_COUNT,
 } from './gradeCalculations';
 
-export const DEFAULT_WORKSPACE_ID = 'sdn_lokojuli_pjok_2026_2027';
+export { DEFAULT_WORKSPACE_ID };
+
 const WORKSPACE_STORAGE_KEY = 'lokojuli_pjok_workspace_id';
+const SAVED_SCHOOLS_STORAGE_KEY = 'pjok_saved_schools_v1';
+const ACTIVE_SESSION_STORAGE_KEY = 'pjok_active_session_v1';
+const MANUAL_LOGOUT_STORAGE_KEY = 'pjok_manual_logout_v1';
+const LEGACY_SCHOOL_INFO_KEY = 'lokojuli_pjok_school_info';
 const WORKSPACE_ID_REGEX = /^[a-zA-Z0-9_-]{6,128}$/;
 
 const ALL_CLASSES: ClassGrade[] = [
@@ -57,25 +70,178 @@ const ALL_CLASSES: ClassGrade[] = [
 export function normalizeWorkspaceCode(raw: string): string {
   return String(raw || '')
     .trim()
-    .replace(/\s+/g, '_');
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '');
 }
 
 export function isValidWorkspaceCode(raw: string): boolean {
   return WORKSPACE_ID_REGEX.test(normalizeWorkspaceCode(raw));
 }
 
+export function generateSchoolWorkspaceId(
+  schoolName: string,
+  npsn?: string
+): string {
+  const cleanNpsn = String(npsn || '').replace(/[^a-zA-Z0-9]/g, '');
+  if (cleanNpsn.length >= 6) {
+    return `npsn_${cleanNpsn}`.slice(0, 64);
+  }
+  const slug = String(schoolName || 'sekolah')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 36);
+  const rand = Math.floor(1000 + Math.random() * 9000);
+  const base = slug || 'sekolah_pjok';
+  return `${base}_${rand}`.slice(0, 64);
+}
+
+/**
+ * Hashes school PIN using Web Crypto SHA-256 salted with workspaceId.
+ * Falls back to a deterministic 64-hex hash if crypto.subtle is unavailable.
+ */
+export async function hashSchoolPin(
+  workspaceId: string,
+  pin: string
+): Promise<string> {
+  const cleanPin = pin.trim();
+  if (!cleanPin) return '';
+  const input = `pjok_school_pin_v1:${workspaceId}:${cleanPin}`;
+
+  if (typeof window !== 'undefined' && window.crypto?.subtle) {
+    const encoded = new TextEncoder().encode(input);
+    const digest = await window.crypto.subtle.digest('SHA-256', encoded);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+
+  // Deterministic fallback for non-HTTPS local preview
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 0x01000193);
+    h2 = Math.imul(h2 ^ (ch + i), 0x85ebca6b);
+  }
+  return (
+    (h1 >>> 0).toString(16).padStart(8, '0') +
+    (h2 >>> 0).toString(16).padStart(8, '0')
+  ).repeat(4);
+}
+
+export function getSavedSchoolsOnDevice(): SavedSchoolEntry[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(SAVED_SCHOOLS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed.filter(
+          (item) => item && typeof item.workspaceId === 'string' && isValidWorkspaceCode(item.workspaceId)
+        );
+      }
+    }
+  } catch {
+    // Ignore storage parse errors
+  }
+  return [];
+}
+
+export function upsertSavedSchoolOnDevice(
+  entry: Omit<SavedSchoolEntry, 'lastAccessedAt'>
+): SavedSchoolEntry[] {
+  const current = getSavedSchoolsOnDevice();
+  const nextEntry: SavedSchoolEntry = {
+    ...entry,
+    lastAccessedAt: new Date().toISOString(),
+  };
+  const filtered = current.filter((s) => s.workspaceId !== entry.workspaceId);
+  const nextList = [nextEntry, ...filtered].slice(0, 15);
+  try {
+    localStorage.setItem(SAVED_SCHOOLS_STORAGE_KEY, JSON.stringify(nextList));
+  } catch {
+    // Ignore storage write errors
+  }
+  return nextList;
+}
+
+export function removeSavedSchoolFromDevice(
+  workspaceId: string
+): SavedSchoolEntry[] {
+  const nextList = getSavedSchoolsOnDevice().filter(
+    (s) => s.workspaceId !== workspaceId
+  );
+  try {
+    localStorage.setItem(SAVED_SCHOOLS_STORAGE_KEY, JSON.stringify(nextList));
+  } catch {
+    // Ignore storage write errors
+  }
+  return nextList;
+}
+
+export function consumeSyncParamFromUrl(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const url = new URL(window.location.href);
+    const syncParam = url.searchParams.get('sync');
+    if (syncParam && isValidWorkspaceCode(syncParam)) {
+      const clean = normalizeWorkspaceCode(syncParam);
+      url.searchParams.delete('sync');
+      window.history.replaceState({}, '', url.toString());
+      return clean;
+    }
+  } catch {
+    // Ignore URL errors
+  }
+  return null;
+}
+
+export function hasSavedActiveSession(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (localStorage.getItem(MANUAL_LOGOUT_STORAGE_KEY) === '1') {
+      return false;
+    }
+    if (localStorage.getItem(ACTIVE_SESSION_STORAGE_KEY) === '1') {
+      return true;
+    }
+    // Preserve seamless entry for returning existing users who already used the app before this update
+    const hasLegacyWorkspace = Boolean(localStorage.getItem(WORKSPACE_STORAGE_KEY));
+    const hasLegacySchool = Boolean(localStorage.getItem(LEGACY_SCHOOL_INFO_KEY));
+    if (hasLegacyWorkspace || hasLegacySchool) {
+      localStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, '1');
+      return true;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return false;
+}
+
+export function markActiveSchoolSession(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem(MANUAL_LOGOUT_STORAGE_KEY);
+    localStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, '1');
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function clearActiveSchoolSession(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
+    localStorage.setItem(MANUAL_LOGOUT_STORAGE_KEY, '1');
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function getActiveWorkspaceId(): string {
   if (typeof window !== 'undefined') {
     try {
-      const url = new URL(window.location.href);
-      const syncParam = url.searchParams.get('sync');
-      if (syncParam && isValidWorkspaceCode(syncParam)) {
-        const clean = normalizeWorkspaceCode(syncParam);
-        localStorage.setItem(WORKSPACE_STORAGE_KEY, clean);
-        url.searchParams.delete('sync');
-        window.history.replaceState({}, '', url.toString());
-        return clean;
-      }
       const saved = localStorage.getItem(WORKSPACE_STORAGE_KEY);
       if (saved && isValidWorkspaceCode(saved)) {
         return normalizeWorkspaceCode(saved);
@@ -96,7 +262,7 @@ export function setActiveWorkspaceId(rawCode: string): string {
   const clean = normalizeWorkspaceCode(rawCode);
   if (!WORKSPACE_ID_REGEX.test(clean)) {
     throw new Error(
-      'Kode ruang kerja minimal 6 karakter dan hanya boleh huruf, angka, garis bawah (_), atau strip (-).'
+      'Kode sekolah minimal 6 karakter dan hanya boleh huruf, angka, garis bawah (_), atau strip (-).'
     );
   }
   try {
@@ -105,6 +271,256 @@ export function setActiveWorkspaceId(rawCode: string): string {
     // Ignore storage error
   }
   return clean;
+}
+
+export interface SchoolLookupResult {
+  exists: boolean;
+  workspaceId: string;
+  schoolName?: string;
+  teacherName?: string;
+  npsn?: string;
+  hasPin?: boolean;
+  pinHash?: string;
+}
+
+export async function checkSchoolWorkspace(
+  rawWorkspaceId: string
+): Promise<SchoolLookupResult> {
+  const workspaceId = normalizeWorkspaceCode(rawWorkspaceId);
+  if (!WORKSPACE_ID_REGEX.test(workspaceId)) {
+    return { exists: false, workspaceId };
+  }
+  const path = `workspaces/${workspaceId}/settings/schoolInfo`;
+  try {
+    const snap = await getDoc(
+      doc(db, 'workspaces', workspaceId, 'settings', 'schoolInfo')
+    );
+    if (!snap.exists()) {
+      return { exists: false, workspaceId };
+    }
+    const d = snap.data();
+    const pinHash = typeof d.pinHash === 'string' ? d.pinHash : '';
+    return {
+      exists: true,
+      workspaceId,
+      schoolName: String(d.schoolName || ''),
+      teacherName: String(d.teacherName || ''),
+      npsn: typeof d.npsn === 'string' ? d.npsn : '',
+      hasPin: Boolean(pinHash),
+      pinHash,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function registerNewSchoolInCloud(params: {
+  schoolName: string;
+  teacherName: string;
+  npsn?: string;
+  pin?: string;
+  customCode?: string;
+  academicYear?: string;
+  semester?: 'Ganjil' | 'Genap';
+}): Promise<{ workspaceId: string; schoolInfo: SchoolInfo }> {
+  const schoolName = params.schoolName.trim();
+  const teacherName = params.teacherName.trim() || 'Guru PJOK';
+  if (!schoolName) {
+    throw new Error('Nama sekolah wajib diisi.');
+  }
+
+  let candidateId = '';
+  const hasCustom = Boolean(params.customCode && params.customCode.trim());
+  if (hasCustom) {
+    candidateId = normalizeWorkspaceCode(params.customCode || '');
+    if (!WORKSPACE_ID_REGEX.test(candidateId)) {
+      throw new Error(
+        'Kode sekolah minimal 6 karakter (huruf, angka, garis bawah _, atau strip -).'
+      );
+    }
+    const check = await checkSchoolWorkspace(candidateId);
+    if (check.exists) {
+      throw new Error(
+        `Kode Sekolah "${candidateId}" sudah terdaftar atas nama "${check.schoolName}". Gunakan tab Masuk Sekolah atau pilih kode lain.`
+      );
+    }
+  } else {
+    // Auto-generate guaranteed unique workspace ID so two schools never share data
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const generated =
+        attempt === 0
+          ? generateSchoolWorkspaceId(schoolName, params.npsn)
+          : generateSchoolWorkspaceId(`${schoolName}_${attempt}`, undefined);
+      const check = await checkSchoolWorkspace(generated);
+      if (!check.exists) {
+        candidateId = generated;
+        break;
+      }
+    }
+    if (!candidateId) {
+      candidateId = `sekolah_${Date.now()}`;
+    }
+  }
+
+  const pinHash =
+    params.pin && params.pin.trim()
+      ? await hashSchoolPin(candidateId, params.pin.trim())
+      : '';
+
+  const schoolInfo = createNeutralSchoolInfo({
+    schoolName,
+    npsn: params.npsn?.trim() || '',
+    teacherName,
+    academicYear: params.academicYear?.trim() || '2026/2027',
+    semester: params.semester === 'Genap' ? 'Genap' : 'Ganjil',
+    kktp: 70,
+    pinHash,
+  });
+
+  // 1. Initialize isolated local storage for the new school (0 students, clean state)
+  initializeLocalSchoolWorkspace(candidateId, schoolInfo);
+  const cleanCurriculum = createInitialCurriculumStore(schoolInfo, false);
+  saveCurriculumStore(cleanCurriculum, candidateId);
+
+  // 2. Persist clean school workspace to Cloud Firestore
+  await syncSchoolInfoToCloud(candidateId, schoolInfo, false);
+  const tpMap = loadAllTpDefinitions(candidateId);
+  const tpKeys = new Set<string>();
+  for (const cls of ALL_CLASSES) {
+    await syncTpDefinitionToCloud(candidateId, tpMap[cls], tpKeys);
+  }
+  await syncCurriculumStoreToCloud(
+    candidateId,
+    cleanCurriculum,
+    new Set<string>(),
+    false
+  );
+
+  setActiveWorkspaceId(candidateId);
+  markActiveSchoolSession();
+  upsertSavedSchoolOnDevice({
+    workspaceId: candidateId,
+    schoolName: schoolInfo.schoolName,
+    teacherName: schoolInfo.teacherName,
+    npsn: schoolInfo.npsn,
+    hasPin: Boolean(pinHash),
+    verifiedPinHash: pinHash || undefined,
+  });
+
+  return { workspaceId: candidateId, schoolInfo };
+}
+
+export async function loginToSchoolWorkspace(params: {
+  workspaceId: string;
+  pin?: string;
+}): Promise<{
+  ok: boolean;
+  workspaceId: string;
+  needsPin?: boolean;
+  schoolName?: string;
+  teacherName?: string;
+  error?: string;
+}> {
+  const workspaceId = normalizeWorkspaceCode(params.workspaceId);
+  if (!WORKSPACE_ID_REGEX.test(workspaceId)) {
+    return {
+      ok: false,
+      workspaceId,
+      error:
+        'Kode sekolah minimal 6 karakter (huruf, angka, garis bawah _, atau strip -).',
+    };
+  }
+
+  let effectiveWorkspaceId = workspaceId;
+  let lookup = await checkSchoolWorkspace(effectiveWorkspaceId);
+  if (!lookup.exists && /^\d{6,16}$/.test(effectiveWorkspaceId)) {
+    const npsnCandidate = `npsn_${effectiveWorkspaceId}`;
+    const npsnLookup = await checkSchoolWorkspace(npsnCandidate);
+    if (npsnLookup.exists) {
+      effectiveWorkspaceId = npsnCandidate;
+      lookup = npsnLookup;
+    }
+  }
+
+  if (!lookup.exists) {
+    if (effectiveWorkspaceId === DEFAULT_WORKSPACE_ID) {
+      setActiveWorkspaceId(effectiveWorkspaceId);
+      markActiveSchoolSession();
+      const localDefault = loadSchoolInfo(DEFAULT_WORKSPACE_ID);
+      upsertSavedSchoolOnDevice({
+        workspaceId: effectiveWorkspaceId,
+        schoolName: localDefault.schoolName,
+        teacherName: localDefault.teacherName,
+        npsn: localDefault.npsn,
+        hasPin: false,
+      });
+      return {
+        ok: true,
+        workspaceId: effectiveWorkspaceId,
+        schoolName: localDefault.schoolName,
+        teacherName: localDefault.teacherName,
+      };
+    }
+
+    return {
+      ok: false,
+      workspaceId: effectiveWorkspaceId,
+      error: `Sekolah dengan kode "${workspaceId}" belum ditemukan. Pastikan kode/NPSN benar atau daftarkan sekolah baru.`,
+    };
+  }
+
+  const savedEntry = getSavedSchoolsOnDevice().find(
+    (s) => s.workspaceId === effectiveWorkspaceId
+  );
+
+  if (lookup.hasPin && lookup.pinHash) {
+    const providedPin = (params.pin || '').trim();
+    const alreadyVerifiedOnDevice =
+      savedEntry?.verifiedPinHash && savedEntry.verifiedPinHash === lookup.pinHash;
+
+    if (!providedPin && !alreadyVerifiedOnDevice) {
+      return {
+        ok: false,
+        workspaceId: effectiveWorkspaceId,
+        needsPin: true,
+        schoolName: lookup.schoolName,
+        teacherName: lookup.teacherName,
+        error: 'Masukkan PIN masuk sekolah untuk membuka data.',
+      };
+    }
+
+    if (providedPin) {
+      const hashed = await hashSchoolPin(effectiveWorkspaceId, providedPin);
+      if (hashed !== lookup.pinHash) {
+        return {
+          ok: false,
+          workspaceId: effectiveWorkspaceId,
+          needsPin: true,
+          schoolName: lookup.schoolName,
+          teacherName: lookup.teacherName,
+          error: 'PIN akses sekolah salah. Silakan periksa kembali PIN Anda.',
+        };
+      }
+    }
+  }
+
+  setActiveWorkspaceId(effectiveWorkspaceId);
+  markActiveSchoolSession();
+  upsertSavedSchoolOnDevice({
+    workspaceId: effectiveWorkspaceId,
+    schoolName: lookup.schoolName || effectiveWorkspaceId,
+    teacherName: lookup.teacherName || 'Guru PJOK',
+    npsn: lookup.npsn,
+    hasPin: Boolean(lookup.hasPin),
+    verifiedPinHash: lookup.pinHash || undefined,
+  });
+
+  return {
+    ok: true,
+    workspaceId: effectiveWorkspaceId,
+    schoolName: lookup.schoolName,
+    teacherName: lookup.teacherName,
+  };
 }
 
 export function sanitizeDocId(raw: string): string {
@@ -152,22 +568,38 @@ function clampScore(val: number): number {
 function buildSchoolPayload(workspaceId: string, info: SchoolInfo) {
   return {
     workspaceId,
-    schoolName: (String(info.schoolName || '').trim() || 'UPTD SD NEGERI LOKOJULI').slice(0, 150),
+    schoolName: (
+      String(info.schoolName || '').trim() || 'Sekolah Dasar Negeri'
+    ).slice(0, 150),
+    npsn: String(info.npsn || '').trim().slice(0, 20),
     subject: (String(info.subject || '').trim() || 'PJOK').slice(0, 150),
-    teacherName: (String(info.teacherName || '').trim() || 'Guru PJOK').slice(0, 150),
+    teacherName: (String(info.teacherName || '').trim() || 'Guru PJOK').slice(
+      0,
+      150
+    ),
     teacherNip: String(info.teacherNip || '').slice(0, 60),
     principalName: String(info.principalName || '').slice(0, 150),
     principalNip: String(info.principalNip || '').slice(0, 60),
-    academicYear: (String(info.academicYear || '').trim() || '2026/2027').slice(0, 40),
+    academicYear: (String(info.academicYear || '').trim() || '2026/2027').slice(
+      0,
+      40
+    ),
     semester: info.semester === 'Genap' ? 'Genap' : 'Ganjil',
     kktp: clampScore(info.kktp),
+    pinHash: String(info.pinHash || '').slice(0, 128),
   };
 }
 
-function buildTpDefinitionPayload(workspaceId: string, tpDef: ClassTpDefinition) {
+function buildTpDefinitionPayload(
+  workspaceId: string,
+  tpDef: ClassTpDefinition
+) {
   const tpList = getTpListFromDefinition(tpDef)
     .slice(0, MAX_TP_COUNT)
-    .map((item, idx) => String(item || '').trim().slice(0, 300) || `Tujuan Pembelajaran ${idx + 1}`);
+    .map(
+      (item, idx) =>
+        String(item || '').trim().slice(0, 300) || `Tujuan Pembelajaran ${idx + 1}`
+    );
 
   return {
     workspaceId,
@@ -177,11 +609,18 @@ function buildTpDefinitionPayload(workspaceId: string, tpDef: ClassTpDefinition)
     tp3: tpList[2] ?? '',
     tp4: tpList[3] ?? '',
     tpList,
-    clientUpdatedAt: String(tpDef.updatedAt || new Date().toISOString()).slice(0, 60),
+    clientUpdatedAt: String(tpDef.updatedAt || new Date().toISOString()).slice(
+      0,
+      60
+    ),
   };
 }
 
-function buildStudentPayload(workspaceId: string, kelas: ClassGrade, s: StudentGrade) {
+function buildStudentPayload(
+  workspaceId: string,
+  kelas: ClassGrade,
+  s: StudentGrade
+) {
   const rawTpScores =
     Array.isArray(s.tpScores) && s.tpScores.length > 0
       ? s.tpScores.slice(0, MAX_TP_COUNT).map(clampScore)
@@ -222,7 +661,10 @@ function buildStudentPayload(workspaceId: string, kelas: ClassGrade, s: StudentG
     weightKg: Math.max(0, Math.min(300, Number(s.weightKg) || 0)),
     favoriteSport: String(s.favoriteSport || '').slice(0, 100),
     isSelfRegistered: Boolean(s.isSelfRegistered),
-    clientUpdatedAt: String(s.updatedAt || new Date().toISOString()).slice(0, 60),
+    clientUpdatedAt: String(s.updatedAt || new Date().toISOString()).slice(
+      0,
+      60
+    ),
   };
 }
 
@@ -231,7 +673,8 @@ function buildAttendancePayload(
   kelas: ClassGrade,
   session: ClassAttendanceSession
 ) {
-  const sanitizedRecords: Record<string, { status: string; note?: string }> = {};
+  const sanitizedRecords: Record<string, { status: string; note?: string }> =
+    {};
   const entries = Object.entries(session.records || {}).slice(0, 100);
   entries.forEach(([k, v]) => {
     sanitizedRecords[sanitizeDocId(k)] = stripUndefined({
@@ -243,14 +686,21 @@ function buildAttendancePayload(
   return {
     workspaceId,
     kelas,
-    date: (String(session.date || '').trim() || new Date().toISOString().slice(0, 10)).slice(0, 30),
+    date: (
+      String(session.date || '').trim() || new Date().toISOString().slice(0, 10)
+    ).slice(0, 30),
     topic: String(session.topic || '').slice(0, 200),
     records: sanitizedRecords,
-    clientUpdatedAt: String(session.updatedAt || new Date().toISOString()).slice(0, 60),
+    clientUpdatedAt: String(
+      session.updatedAt || new Date().toISOString()
+    ).slice(0, 60),
   };
 }
 
-function buildCurriculumMetaPayload(workspaceId: string, store: CurriculumStoreState) {
+function buildCurriculumMetaPayload(
+  workspaceId: string,
+  store: CurriculumStoreState
+) {
   return {
     workspaceId,
     sourceFileName: String(store.sourceFileName || '').slice(0, 200),
@@ -259,7 +709,10 @@ function buildCurriculumMetaPayload(workspaceId: string, store: CurriculumStoreS
   };
 }
 
-function buildCurriculumClassPayload(workspaceId: string, pkg: ClassCurriculumPackage) {
+function buildCurriculumClassPayload(
+  workspaceId: string,
+  pkg: ClassCurriculumPackage
+) {
   return stripUndefined({
     workspaceId,
     kelas: pkg.kelas,
@@ -274,8 +727,13 @@ function buildCurriculumClassPayload(workspaceId: string, pkg: ClassCurriculumPa
     materials: (pkg.materials || []).slice(0, 60),
     modulAjarList: (pkg.modulAjarList || []).slice(0, 60),
     assessmentPackage: { ...pkg.assessmentPackage },
-    totalJpSemester1: Math.max(0, Math.min(500, Number(pkg.totalJpSemester1) || 0)),
-    packageUpdatedAt: String(pkg.updatedAt || new Date().toISOString()).slice(0, 60),
+    totalJpSemester1: Math.max(
+      0,
+      Math.min(500, Number(pkg.totalJpSemester1) || 0)
+    ),
+    packageUpdatedAt: String(
+      pkg.updatedAt || new Date().toISOString()
+    ).slice(0, 60),
   });
 }
 
@@ -302,7 +760,11 @@ export async function syncSchoolInfoToCloud(
       });
     }
   } catch (error) {
-    handleFirestoreError(error, existsInCloud ? OperationType.UPDATE : OperationType.CREATE, path);
+    handleFirestoreError(
+      error,
+      existsInCloud ? OperationType.UPDATE : OperationType.CREATE,
+      path
+    );
   }
 }
 
@@ -332,7 +794,11 @@ export async function syncTpDefinitionToCloud(
       knownClassKeys.add(key);
     }
   } catch (error) {
-    handleFirestoreError(error, exists ? OperationType.UPDATE : OperationType.CREATE, path);
+    handleFirestoreError(
+      error,
+      exists ? OperationType.UPDATE : OperationType.CREATE,
+      path
+    );
   }
 }
 
@@ -350,7 +816,9 @@ export async function syncClassStudentsToCloud(
     // Delete students removed from this class
     for (const existingId of Array.from(knownCloudIds)) {
       if (existingId.startsWith(prefix) && !targetDocIds.has(existingId)) {
-        await deleteDoc(doc(db, 'workspaces', workspaceId, 'students', existingId));
+        await deleteDoc(
+          doc(db, 'workspaces', workspaceId, 'students', existingId)
+        );
         knownCloudIds.delete(existingId);
       }
     }
@@ -392,20 +860,30 @@ export async function syncClassAttendanceToCloud(
   knownCloudIds: Set<string>
 ): Promise<void> {
   const prefix = `${classToKey(kelas)}__`;
-  const targetDocIds = new Set(sessions.map((s) => attendanceDocId(kelas, s.date)));
+  const targetDocIds = new Set(
+    sessions.map((s) => attendanceDocId(kelas, s.date))
+  );
   const path = `workspaces/${workspaceId}/attendanceSessions`;
 
   try {
     for (const existingId of Array.from(knownCloudIds)) {
       if (existingId.startsWith(prefix) && !targetDocIds.has(existingId)) {
-        await deleteDoc(doc(db, 'workspaces', workspaceId, 'attendanceSessions', existingId));
+        await deleteDoc(
+          doc(db, 'workspaces', workspaceId, 'attendanceSessions', existingId)
+        );
         knownCloudIds.delete(existingId);
       }
     }
 
     for (const session of sessions) {
       const docId = attendanceDocId(kelas, session.date);
-      const ref = doc(db, 'workspaces', workspaceId, 'attendanceSessions', docId);
+      const ref = doc(
+        db,
+        'workspaces',
+        workspaceId,
+        'attendanceSessions',
+        docId
+      );
       const payload = buildAttendancePayload(workspaceId, kelas, session);
       if (knownCloudIds.has(docId)) {
         const { workspaceId: _ignore, ...updatable } = payload;
@@ -435,7 +913,13 @@ export async function syncCurriculumStoreToCloud(
 ): Promise<void> {
   const metaPath = `workspaces/${workspaceId}/curriculumMeta/active`;
   try {
-    const metaRef = doc(db, 'workspaces', workspaceId, 'curriculumMeta', 'active');
+    const metaRef = doc(
+      db,
+      'workspaces',
+      workspaceId,
+      'curriculumMeta',
+      'active'
+    );
     const metaPayload = buildCurriculumMetaPayload(workspaceId, store);
     if (hasMetaInCloud) {
       const { workspaceId: _ignore, ...updatable } = metaPayload;
@@ -496,7 +980,10 @@ export interface CloudSnapshotCallbacks {
     defs: Record<ClassGrade, ClassTpDefinition>,
     cloudKeys: Set<string>
   ) => void;
-  onStudentsByClass: (byClass: Record<ClassGrade, StudentGrade[]>, cloudIds: Set<string>) => void;
+  onStudentsByClass: (
+    byClass: Record<ClassGrade, StudentGrade[]>,
+    cloudIds: Set<string>
+  ) => void;
   onAttendanceByClass: (
     byClass: Record<ClassGrade, ClassAttendanceSession[]>,
     cloudIds: Set<string>
@@ -510,10 +997,12 @@ export interface CloudSnapshotCallbacks {
 }
 
 /**
- * Push local device data to cloud ONLY for slices that are still empty in the active workspace,
- * ensuring zero data loss on first open while keeping cloud data authoritative across devices.
+ * Push ONLY this specific workspaceId's local storage to cloud if its cloud slices are still empty,
+ * strictly isolated by workspaceId so another school's data never leaks.
  */
-export async function bootstrapCloudFromLocalIfEmpty(workspaceId: string): Promise<void> {
+export async function bootstrapCloudFromLocalIfEmpty(
+  workspaceId: string
+): Promise<void> {
   const settingsQ = query(
     collection(db, 'workspaces', workspaceId, 'settings'),
     where('workspaceId', '==', workspaceId)
@@ -542,60 +1031,85 @@ export async function bootstrapCloudFromLocalIfEmpty(workspaceId: string): Promi
   let settingsSnap, tpDefsSnap, studentsSnap, attSnap, currMetaSnap, currClsSnap;
 
   try {
-    [settingsSnap, tpDefsSnap, studentsSnap, attSnap, currMetaSnap, currClsSnap] =
-      await Promise.all([
-        getDocs(settingsQ),
-        getDocs(tpDefsQ),
-        getDocs(studentsQ),
-        getDocs(attQ),
-        getDocs(currMetaQ),
-        getDocs(currClsQ),
-      ]);
+    [
+      settingsSnap,
+      tpDefsSnap,
+      studentsSnap,
+      attSnap,
+      currMetaSnap,
+      currClsSnap,
+    ] = await Promise.all([
+      getDocs(settingsQ),
+      getDocs(tpDefsQ),
+      getDocs(studentsQ),
+      getDocs(attQ),
+      getDocs(currMetaQ),
+      getDocs(currClsQ),
+    ]);
   } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, `workspaces/${workspaceId}`);
+    handleFirestoreError(
+      error,
+      OperationType.LIST,
+      `workspaces/${workspaceId}`
+    );
   }
 
   // 1. Settings
+  const localInfo = loadSchoolInfo(workspaceId);
   if (settingsSnap.empty) {
-    const localInfo = loadSchoolInfo();
     await syncSchoolInfoToCloud(workspaceId, localInfo, false);
   }
 
   // 2. TP Definitions
   if (tpDefsSnap.empty) {
-    const localDefs = loadAllTpDefinitions();
+    const localDefs = loadAllTpDefinitions(workspaceId);
     const emptyTpSet = new Set<string>();
     for (const cls of ALL_CLASSES) {
       await syncTpDefinitionToCloud(workspaceId, localDefs[cls], emptyTpSet);
     }
   }
 
-  // 3. Students
+  // 3. Students (scoped strictly to workspaceId!)
   if (studentsSnap.empty) {
     const emptySet = new Set<string>();
     for (const cls of ALL_CLASSES) {
-      const localStudents = loadClassGrades(cls);
+      const localStudents = loadClassGrades(cls, workspaceId);
       if (localStudents.length > 0) {
-        await syncClassStudentsToCloud(workspaceId, cls, localStudents, emptySet);
+        await syncClassStudentsToCloud(
+          workspaceId,
+          cls,
+          localStudents,
+          emptySet
+        );
       }
     }
   }
 
-  // 4. Attendance
+  // 4. Attendance (scoped strictly to workspaceId!)
   if (attSnap.empty) {
     const emptySet = new Set<string>();
     for (const cls of ALL_CLASSES) {
-      const localSessions = loadClassAttendance(cls);
+      const localSessions = loadClassAttendance(cls, workspaceId);
       if (localSessions.length > 0) {
-        await syncClassAttendanceToCloud(workspaceId, cls, localSessions, emptySet);
+        await syncClassAttendanceToCloud(
+          workspaceId,
+          cls,
+          localSessions,
+          emptySet
+        );
       }
     }
   }
 
-  // 5. Curriculum
+  // 5. Curriculum (scoped strictly to workspaceId!)
   if (currMetaSnap.empty && currClsSnap.empty) {
-    const localCurr = loadCurriculumStore();
-    await syncCurriculumStoreToCloud(workspaceId, localCurr, new Set<string>(), false);
+    const localCurr = loadCurriculumStore(workspaceId, localInfo);
+    await syncCurriculumStoreToCloud(
+      workspaceId,
+      localCurr,
+      new Set<string>(),
+      false
+    );
   }
 }
 
@@ -616,7 +1130,7 @@ export function subscribeWorkspaceCloudData(
   };
   let hasMeta = false;
   let latestCurriculumClasses: Record<ClassGrade, ClassCurriculumPackage> =
-    loadCurriculumStore().classes;
+    loadCurriculumStore(workspaceId).classes;
   const knownCurriculumKeys = new Set<string>();
 
   const emitCurriculum = () => {
@@ -626,7 +1140,7 @@ export function subscribeWorkspaceCloudData(
       detectedSheets: latestMeta.detectedSheets,
       classes: latestCurriculumClasses,
     };
-    saveCurriculumStore(nextStore);
+    saveCurriculumStore(nextStore, workspaceId);
     callbacks.onCurriculumStore(nextStore, knownCurriculumKeys, hasMeta);
   };
 
@@ -644,7 +1158,8 @@ export function subscribeWorkspaceCloudData(
         if (!snap.empty) {
           const data = snap.docs[0].data();
           const info: SchoolInfo = {
-            schoolName: String(data.schoolName || 'UPTD SD NEGERI LOKOJULI'),
+            schoolName: String(data.schoolName || 'Sekolah Dasar Negeri'),
+            npsn: typeof data.npsn === 'string' ? data.npsn : '',
             subject: String(data.subject || 'PJOK'),
             teacherName: String(data.teacherName || ''),
             teacherNip: String(data.teacherNip || ''),
@@ -653,13 +1168,26 @@ export function subscribeWorkspaceCloudData(
             academicYear: String(data.academicYear || '2026/2027'),
             semester: data.semester === 'Genap' ? 'Genap' : 'Ganjil',
             kktp: Number(data.kktp) || 70,
+            pinHash: typeof data.pinHash === 'string' ? data.pinHash : '',
           };
-          saveSchoolInfo(info);
+          saveSchoolInfo(info, workspaceId);
+          upsertSavedSchoolOnDevice({
+            workspaceId,
+            schoolName: info.schoolName,
+            teacherName: info.teacherName || 'Guru PJOK',
+            npsn: info.npsn,
+            hasPin: Boolean(info.pinHash),
+            verifiedPinHash: info.pinHash || undefined,
+          });
           callbacks.onSchoolInfo(info);
         }
       },
       (error) =>
-        handleFirestoreError(error, OperationType.LIST, `workspaces/${workspaceId}/settings`)
+        handleFirestoreError(
+          error,
+          OperationType.LIST,
+          `workspaces/${workspaceId}/settings`
+        )
     )
   );
 
@@ -673,7 +1201,7 @@ export function subscribeWorkspaceCloudData(
       tpDefsQ,
       (snap) => {
         const merged = createInitialTpDefinitionsMap();
-        const localCurrent = loadAllTpDefinitions();
+        const localCurrent = loadAllTpDefinitions(workspaceId);
         ALL_CLASSES.forEach((cls) => {
           merged[cls] = localCurrent[cls];
         });
@@ -688,8 +1216,10 @@ export function subscribeWorkspaceCloudData(
             Array.isArray(d.tpList) && d.tpList.length > 0
               ? d.tpList
                   .slice(0, MAX_TP_COUNT)
-                  .map((v: unknown, idx: number) =>
-                    String(v ?? '').trim().slice(0, 300) || `Tujuan Pembelajaran ${idx + 1}`
+                  .map(
+                    (v: unknown, idx: number) =>
+                      String(v ?? '').trim().slice(0, 300) ||
+                      `Tujuan Pembelajaran ${idx + 1}`
                   )
               : [
                   typeof d.tp1 === 'string' ? d.tp1 : merged[cls].tp1,
@@ -709,11 +1239,15 @@ export function subscribeWorkspaceCloudData(
           };
         });
 
-        saveAllTpDefinitions(merged);
+        saveAllTpDefinitions(merged, workspaceId);
         callbacks.onTpDefinitions(merged, cloudKeys);
       },
       (error) =>
-        handleFirestoreError(error, OperationType.LIST, `workspaces/${workspaceId}/tpDefinitions`)
+        handleFirestoreError(
+          error,
+          OperationType.LIST,
+          `workspaces/${workspaceId}/tpDefinitions`
+        )
     )
   );
 
@@ -735,7 +1269,7 @@ export function subscribeWorkspaceCloudData(
           'Kelas 6': [],
         };
         const cloudIds = new Set<string>();
-        const currentKktp = loadSchoolInfo().kktp;
+        const currentKktp = loadSchoolInfo(workspaceId).kktp;
 
         snap.docs.forEach((docSnap) => {
           cloudIds.add(docSnap.id);
@@ -750,10 +1284,14 @@ export function subscribeWorkspaceCloudData(
                 nis: String(d.nis || ''),
                 name: String(d.name || ''),
                 gender: d.gender === 'P' ? 'P' : 'L',
-                tp1Score: d.tp1Score !== undefined ? Number(d.tp1Score) : undefined,
-                tp2Score: d.tp2Score !== undefined ? Number(d.tp2Score) : undefined,
-                tp3Score: d.tp3Score !== undefined ? Number(d.tp3Score) : undefined,
-                tp4Score: d.tp4Score !== undefined ? Number(d.tp4Score) : undefined,
+                tp1Score:
+                  d.tp1Score !== undefined ? Number(d.tp1Score) : undefined,
+                tp2Score:
+                  d.tp2Score !== undefined ? Number(d.tp2Score) : undefined,
+                tp3Score:
+                  d.tp3Score !== undefined ? Number(d.tp3Score) : undefined,
+                tp4Score:
+                  d.tp4Score !== undefined ? Number(d.tp4Score) : undefined,
                 tpScores: Array.isArray(d.tpScores)
                   ? d.tpScores.map((n: unknown) => Number(n) || 0)
                   : undefined,
@@ -763,11 +1301,17 @@ export function subscribeWorkspaceCloudData(
                 finalScore: Number(d.finalScore) || 0,
                 finalReportScore: Number(d.finalReportScore) || 0,
                 notes: d.notes ? String(d.notes) : undefined,
-                heightCm: Number(d.heightCm) > 0 ? Number(d.heightCm) : undefined,
-                weightKg: Number(d.weightKg) > 0 ? Number(d.weightKg) : undefined,
-                favoriteSport: d.favoriteSport ? String(d.favoriteSport) : undefined,
+                heightCm:
+                  Number(d.heightCm) > 0 ? Number(d.heightCm) : undefined,
+                weightKg:
+                  Number(d.weightKg) > 0 ? Number(d.weightKg) : undefined,
+                favoriteSport: d.favoriteSport
+                  ? String(d.favoriteSport)
+                  : undefined,
                 isSelfRegistered: Boolean(d.isSelfRegistered),
-                updatedAt: String(d.clientUpdatedAt || new Date().toISOString()),
+                updatedAt: String(
+                  d.clientUpdatedAt || new Date().toISOString()
+                ),
               },
               currentKktp
             )
@@ -776,12 +1320,16 @@ export function subscribeWorkspaceCloudData(
 
         ALL_CLASSES.forEach((cls) => {
           byClass[cls].sort((a, b) => a.name.localeCompare(b.name, 'id'));
-          saveClassGrades(cls, byClass[cls]);
+          saveClassGrades(cls, byClass[cls], workspaceId);
         });
         callbacks.onStudentsByClass(byClass, cloudIds);
       },
       (error) =>
-        handleFirestoreError(error, OperationType.LIST, `workspaces/${workspaceId}/students`)
+        handleFirestoreError(
+          error,
+          OperationType.LIST,
+          `workspaces/${workspaceId}/students`
+        )
     )
   );
 
@@ -819,7 +1367,7 @@ export function subscribeWorkspaceCloudData(
 
         ALL_CLASSES.forEach((cls) => {
           byClass[cls].sort((a, b) => b.date.localeCompare(a.date));
-          saveClassAttendance(cls, byClass[cls]);
+          saveClassAttendance(cls, byClass[cls], workspaceId);
         });
         callbacks.onAttendanceByClass(byClass, cloudIds);
       },
@@ -847,7 +1395,9 @@ export function subscribeWorkspaceCloudData(
           latestMeta = {
             sourceFileName: d.sourceFileName ? String(d.sourceFileName) : null,
             importedAt: d.importedAt ? String(d.importedAt) : null,
-            detectedSheets: Array.isArray(d.detectedSheets) ? d.detectedSheets : [],
+            detectedSheets: Array.isArray(d.detectedSheets)
+              ? d.detectedSheets
+              : [],
           };
           emitCurriculum();
         }
@@ -889,7 +1439,9 @@ export function subscribeWorkspaceCloudData(
               protaRows: Array.isArray(d.protaRows) ? d.protaRows : [],
               promesRows: Array.isArray(d.promesRows) ? d.promesRows : [],
               materials: Array.isArray(d.materials) ? d.materials : [],
-              modulAjarList: Array.isArray(d.modulAjarList) ? d.modulAjarList : [],
+              modulAjarList: Array.isArray(d.modulAjarList)
+                ? d.modulAjarList
+                : [],
               assessmentPackage: d.assessmentPackage,
               totalJpSemester1: Number(d.totalJpSemester1) || 0,
               updatedAt: String(d.packageUpdatedAt || new Date().toISOString()),

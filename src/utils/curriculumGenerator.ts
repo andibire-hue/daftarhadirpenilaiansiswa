@@ -11,6 +11,7 @@ import {
   ModulAjarItem,
   PromesRow,
   ProtaRow,
+  SchoolInfo,
 } from '../types';
 
 export const ALL_CURRICULUM_CLASSES: ClassGrade[] = [
@@ -36,13 +37,21 @@ export function getFaseForClass(kelas: ClassGrade): FasePembelajaran {
   return 'Fase C';
 }
 
-export function createLearningIdentity(kelas: ClassGrade): LearningIdentity {
+export function createLearningIdentity(
+  kelas: ClassGrade,
+  schoolInfo?: Partial<SchoolInfo> | null
+): LearningIdentity {
   return {
-    schoolName: CURRICULUM_FIXED_INFO.schoolName,
-    subject: CURRICULUM_FIXED_INFO.subject,
-    teacherName: CURRICULUM_FIXED_INFO.teacherName,
-    academicYear: CURRICULUM_FIXED_INFO.academicYear,
-    semester: CURRICULUM_FIXED_INFO.semester,
+    schoolName: schoolInfo?.schoolName?.trim() || CURRICULUM_FIXED_INFO.schoolName,
+    subject: schoolInfo?.subject?.trim() || CURRICULUM_FIXED_INFO.subject,
+    teacherName: schoolInfo?.teacherName?.trim() || CURRICULUM_FIXED_INFO.teacherName,
+    academicYear:
+      schoolInfo?.academicYear?.trim() || CURRICULUM_FIXED_INFO.academicYear,
+    semester: schoolInfo?.semester
+      ? schoolInfo.semester === 'Genap'
+        ? '2 (Genap)'
+        : '1 (Ganjil)'
+      : CURRICULUM_FIXED_INFO.semester,
     kelas,
     fase: getFaseForClass(kelas),
   };
@@ -193,10 +202,11 @@ export function buildCurriculumPackageForClass(
   cpRows: CpRow[],
   atpRows: AtpRow[],
   cpSourceSheet: string | null,
-  atpSourceSheet: string | null
+  atpSourceSheet: string | null,
+  schoolInfo?: Partial<SchoolInfo> | null
 ): ClassCurriculumPackage {
   const fase = getFaseForClass(kelas);
-  const identity = createLearningIdentity(kelas);
+  const identity = createLearningIdentity(kelas, schoolInfo);
 
   let cumulativeMeetingStart = 1;
 
@@ -349,7 +359,7 @@ export function buildCurriculumPackageForClass(
         skor1: 'Kurang memperhatikan keselamatan diri maupun teman saat praktik.',
       },
     ],
-    refleksiGuru: `Catatan evaluasi guru (Andi Mozes Leavingstone Bire, S.Pd.Gr.) terhadap ketercapaian seluruh ${atpRows.length} Tujuan Pembelajaran ATP ${kelas} Semester 1 (${totalJpSemester1} JP), efektivitas media 3T, dan tindak lanjut remedial/pengayaan.`,
+    refleksiGuru: `Catatan evaluasi guru (${identity.teacherName}) terhadap ketercapaian seluruh ${atpRows.length} Tujuan Pembelajaran ATP ${kelas} Semester 1 (${totalJpSemester1} JP), efektivitas media 3T, dan tindak lanjut remedial/pengayaan.`,
     refleksiPesertaDidik: `Pertanyaan pemandu refleksi bagi siswa ${kelas}: Apa hal baru yang paling menyenangkan dalam pelajaran PJOK semester ini, keterampilan apa yang paling dikuasai, dan kebiasaan sehat apa yang akan dilakukan di rumah?`,
   };
 
@@ -371,19 +381,38 @@ export function buildCurriculumPackageForClass(
   };
 }
 
-export function createInitialCurriculumStore(): CurriculumStoreState {
+export function createInitialCurriculumStore(
+  schoolInfo?: Partial<SchoolInfo> | null,
+  includeLokojuliDefaults: boolean = true
+): CurriculumStoreState {
   const classes = {} as Record<ClassGrade, ClassCurriculumPackage>;
   ALL_CURRICULUM_CLASSES.forEach((cls) => {
-    const initialCp = cls === 'Kelas 6' ? ATTACHED_KELAS_6_CP_ROWS : [];
+    const initialCp =
+      includeLokojuliDefaults && cls === 'Kelas 6'
+        ? ATTACHED_KELAS_6_CP_ROWS
+        : [];
     const cpSheet =
-      cls === 'Kelas 6' ? 'Lampiran CSV (CP Kelas 6 / Fase C)' : null;
-    classes[cls] = buildCurriculumPackageForClass(cls, initialCp, [], cpSheet, null);
+      includeLokojuliDefaults && cls === 'Kelas 6'
+        ? 'Lampiran CSV (CP Kelas 6 / Fase C)'
+        : null;
+    classes[cls] = buildCurriculumPackageForClass(
+      cls,
+      initialCp,
+      [],
+      cpSheet,
+      null,
+      schoolInfo
+    );
   });
 
   return {
-    sourceFileName: 'CP_DAN_ATP_SMS_1_KELAS_1-6_5dc2e806 (Lampiran CSV: CP Kelas 6)',
-    importedAt: new Date().toISOString(),
-    detectedSheets: ['Sheet1 (CP Kelas 6 / Fase C)'],
+    sourceFileName: includeLokojuliDefaults
+      ? 'CP_DAN_ATP_SMS_1_KELAS_1-6_5dc2e806 (Lampiran CSV: CP Kelas 6)'
+      : null,
+    importedAt: includeLokojuliDefaults ? new Date().toISOString() : null,
+    detectedSheets: includeLokojuliDefaults
+      ? ['Sheet1 (CP Kelas 6 / Fase C)']
+      : [],
     classes,
   };
 }

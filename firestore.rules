@@ -41,12 +41,13 @@ service cloud.firestore {
           'academicYear', 'semester', 'kktp', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'workspaceId', 'schoolName', 'subject', 'teacherName',
+          'workspaceId', 'schoolName', 'npsn', 'subject', 'teacherName',
           'teacherNip', 'principalName', 'principalNip',
-          'academicYear', 'semester', 'kktp', 'createdAt', 'updatedAt'
+          'academicYear', 'semester', 'kktp', 'pinHash', 'createdAt', 'updatedAt'
         ])
         && data.workspaceId is string && data.workspaceId == wsId
         && data.schoolName is string && data.schoolName.size() >= 1 && data.schoolName.size() <= 150
+        && (!('npsn' in data) || (data.npsn is string && data.npsn.size() <= 20))
         && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 150
         && data.teacherName is string && data.teacherName.size() >= 1 && data.teacherName.size() <= 150
         && data.teacherNip is string && data.teacherNip.size() <= 60
@@ -55,6 +56,7 @@ service cloud.firestore {
         && data.academicYear is string && data.academicYear.size() >= 1 && data.academicYear.size() <= 40
         && data.semester is string && data.semester in ['Ganjil', 'Genap']
         && data.kktp is number && data.kktp >= 0 && data.kktp <= 100
+        && (!('pinHash' in data) || (data.pinHash is string && data.pinHash.size() <= 128))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -230,9 +232,9 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'schoolName', 'subject', 'teacherName', 'teacherNip',
+            'schoolName', 'npsn', 'subject', 'teacherName', 'teacherNip',
             'principalName', 'principalNip', 'academicYear',
-            'semester', 'kktp', 'updatedAt'
+            'semester', 'kktp', 'pinHash', 'updatedAt'
           ]);
         allow delete: if isValidWorkspaceId(workspaceId) && isValidId(settingId) && existing().workspaceId == workspaceId;
       }

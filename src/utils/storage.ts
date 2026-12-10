@@ -13,10 +13,12 @@ import {
   MAX_TP_COUNT,
 } from './gradeCalculations';
 
-const STORAGE_KEY_PREFIX = 'lokojuli_pjok_grades_';
-const ATTENDANCE_KEY_PREFIX = 'lokojuli_pjok_attendance_';
-const SCHOOL_INFO_KEY = 'lokojuli_pjok_school_info';
-const TP_DEFINITIONS_KEY = 'lokojuli_pjok_tp_definitions_v1';
+export const DEFAULT_WORKSPACE_ID = 'sdn_lokojuli_pjok_2026_2027';
+
+const LEGACY_STORAGE_KEY_PREFIX = 'lokojuli_pjok_grades_';
+const LEGACY_ATTENDANCE_KEY_PREFIX = 'lokojuli_pjok_attendance_';
+const LEGACY_SCHOOL_INFO_KEY = 'lokojuli_pjok_school_info';
+const LEGACY_TP_DEFINITIONS_KEY = 'lokojuli_pjok_tp_definitions_v1';
 
 const ALL_CLASSES: ClassGrade[] = [
   'Kelas 1',
@@ -27,8 +29,18 @@ const ALL_CLASSES: ClassGrade[] = [
   'Kelas 6',
 ];
 
+function isDefaultWorkspace(workspaceId: string): boolean {
+  return !workspaceId || workspaceId === DEFAULT_WORKSPACE_ID;
+}
+
+function scopedKey(workspaceId: string, suffix: string): string {
+  const ws = workspaceId || DEFAULT_WORKSPACE_ID;
+  return `pjok_ws__${ws}__${suffix}`;
+}
+
 export const defaultSchoolInfo: SchoolInfo = {
   schoolName: 'UPTD SD NEGERI LOKOJULI',
+  npsn: '',
   subject: 'Pendidikan Jasmani, Olahraga, dan Kesehatan (PJOK)',
   teacherName: 'Guru PJOK, S.Pd.',
   teacherNip: '19880512 201101 1 008',
@@ -37,10 +49,37 @@ export const defaultSchoolInfo: SchoolInfo = {
   academicYear: '2024/2025',
   semester: 'Ganjil',
   kktp: 70,
+  pinHash: '',
 };
 
+export function createNeutralSchoolInfo(
+  overrides?: Partial<SchoolInfo>
+): SchoolInfo {
+  return {
+    schoolName: overrides?.schoolName?.trim() || 'Sekolah Dasar Negeri',
+    npsn: overrides?.npsn?.trim() || '',
+    subject:
+      overrides?.subject?.trim() ||
+      'Pendidikan Jasmani, Olahraga, dan Kesehatan (PJOK)',
+    teacherName: overrides?.teacherName?.trim() || 'Guru PJOK',
+    teacherNip: overrides?.teacherNip?.trim() || '-',
+    principalName: overrides?.principalName?.trim() || 'Kepala Sekolah',
+    principalNip: overrides?.principalNip?.trim() || '-',
+    academicYear: overrides?.academicYear?.trim() || '2026/2027',
+    semester: overrides?.semester === 'Genap' ? 'Genap' : 'Ganjil',
+    kktp:
+      overrides?.kktp !== undefined && !isNaN(Number(overrides.kktp))
+        ? Math.min(100, Math.max(0, Number(overrides.kktp)))
+        : 70,
+    pinHash: overrides?.pinHash || '',
+  };
+}
+
 export function createDefaultTpDefinition(kelas: ClassGrade): ClassTpDefinition {
-  const defaultsByClass: Record<ClassGrade, { tp1: string; tp2: string; tp3: string; tp4: string }> = {
+  const defaultsByClass: Record<
+    ClassGrade,
+    { tp1: string; tp2: string; tp3: string; tp4: string }
+  > = {
     'Kelas 1': {
       tp1: 'Mempraktikkan pola gerak dasar lokomotor (jalan, lari, lompat)',
       tp2: 'Mempraktikkan pola gerak dasar non-lokomotor (mengayun, membungkuk, menekuk)',
@@ -91,7 +130,10 @@ export function createDefaultTpDefinition(kelas: ClassGrade): ClassTpDefinition 
   };
 }
 
-export function createInitialTpDefinitionsMap(): Record<ClassGrade, ClassTpDefinition> {
+export function createInitialTpDefinitionsMap(): Record<
+  ClassGrade,
+  ClassTpDefinition
+> {
   return {
     'Kelas 1': createDefaultTpDefinition('Kelas 1'),
     'Kelas 2': createDefaultTpDefinition('Kelas 2'),
@@ -102,25 +144,48 @@ export function createInitialTpDefinitionsMap(): Record<ClassGrade, ClassTpDefin
   };
 }
 
-export function loadAllTpDefinitions(): Record<ClassGrade, ClassTpDefinition> {
+export function loadAllTpDefinitions(
+  workspaceId: string = DEFAULT_WORKSPACE_ID
+): Record<ClassGrade, ClassTpDefinition> {
   const base = createInitialTpDefinitionsMap();
   try {
-    const raw = localStorage.getItem(TP_DEFINITIONS_KEY);
+    let raw = localStorage.getItem(scopedKey(workspaceId, 'tp_definitions'));
+    if (!raw && isDefaultWorkspace(workspaceId)) {
+      raw = localStorage.getItem(LEGACY_TP_DEFINITIONS_KEY);
+      if (raw) {
+        localStorage.setItem(scopedKey(workspaceId, 'tp_definitions'), raw);
+      }
+    }
     if (raw) {
-      const parsed = JSON.parse(raw) as Partial<Record<ClassGrade, Partial<ClassTpDefinition>>>;
+      const parsed = JSON.parse(raw) as Partial<
+        Record<ClassGrade, Partial<ClassTpDefinition>>
+      >;
       ALL_CLASSES.forEach((cls) => {
         if (parsed && parsed[cls]) {
           const item = parsed[cls]!;
-          const rawList = Array.isArray(item.tpList) && item.tpList.length > 0
-            ? item.tpList
-                .slice(0, MAX_TP_COUNT)
-                .map((t, idx) => String(t ?? '').trim().slice(0, 300) || `Tujuan Pembelajaran ${idx + 1}`)
-            : [
-                typeof item.tp1 === 'string' ? item.tp1.slice(0, 300) : base[cls].tp1,
-                typeof item.tp2 === 'string' ? item.tp2.slice(0, 300) : base[cls].tp2,
-                typeof item.tp3 === 'string' ? item.tp3.slice(0, 300) : base[cls].tp3,
-                typeof item.tp4 === 'string' ? item.tp4.slice(0, 300) : base[cls].tp4,
-              ];
+          const rawList =
+            Array.isArray(item.tpList) && item.tpList.length > 0
+              ? item.tpList
+                  .slice(0, MAX_TP_COUNT)
+                  .map(
+                    (t, idx) =>
+                      String(t ?? '').trim().slice(0, 300) ||
+                      `Tujuan Pembelajaran ${idx + 1}`
+                  )
+              : [
+                  typeof item.tp1 === 'string'
+                    ? item.tp1.slice(0, 300)
+                    : base[cls].tp1,
+                  typeof item.tp2 === 'string'
+                    ? item.tp2.slice(0, 300)
+                    : base[cls].tp2,
+                  typeof item.tp3 === 'string'
+                    ? item.tp3.slice(0, 300)
+                    : base[cls].tp3,
+                  typeof item.tp4 === 'string'
+                    ? item.tp4.slice(0, 300)
+                    : base[cls].tp4,
+                ];
 
           base[cls] = {
             kelas: cls,
@@ -140,9 +205,16 @@ export function loadAllTpDefinitions(): Record<ClassGrade, ClassTpDefinition> {
   return base;
 }
 
-export function saveAllTpDefinitions(map: Record<ClassGrade, ClassTpDefinition>): void {
+export function saveAllTpDefinitions(
+  map: Record<ClassGrade, ClassTpDefinition>,
+  workspaceId: string = DEFAULT_WORKSPACE_ID
+): void {
   try {
-    localStorage.setItem(TP_DEFINITIONS_KEY, JSON.stringify(map));
+    const serialized = JSON.stringify(map);
+    localStorage.setItem(scopedKey(workspaceId, 'tp_definitions'), serialized);
+    if (isDefaultWorkspace(workspaceId)) {
+      localStorage.setItem(LEGACY_TP_DEFINITIONS_KEY, serialized);
+    }
   } catch (err) {
     console.error('Error saving TP definitions:', err);
   }
@@ -182,8 +254,14 @@ export function normalizeStudentGrade(
   const tp3Score = tpScores[2] ?? 0;
   const tp4Score = tpScores[3] ?? 0;
 
-  const practicalScore = Math.min(100, Math.max(0, Number(raw.practicalScore) || 0));
-  const midtermScore = Math.min(100, Math.max(0, Number(raw.midtermScore) || 0));
+  const practicalScore = Math.min(
+    100,
+    Math.max(0, Number(raw.practicalScore) || 0)
+  );
+  const midtermScore = Math.min(
+    100,
+    Math.max(0, Number(raw.midtermScore) || 0)
+  );
   const finalScore = Math.min(100, Math.max(0, Number(raw.finalScore) || 0));
 
   const dailyScore = calculateTpAverageFromList(tpScores);
@@ -195,7 +273,9 @@ export function normalizeStudentGrade(
   );
 
   return {
-    id: String(raw.id || `std_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`),
+    id: String(
+      raw.id || `std_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
+    ),
     nis: String(raw.nis || ''),
     name: String(raw.name || 'Siswa'),
     gender: raw.gender === 'P' ? 'P' : 'L',
@@ -220,7 +300,7 @@ export function normalizeStudentGrade(
   };
 }
 
-// Realistic initial sample student records for SD Negeri Lokojuli
+// Realistic initial sample student records ONLY for SD Negeri Lokojuli default workspace
 export const initialSampleData: Record<ClassGrade, StudentGrade[]> = {
   'Kelas 1': [
     createInitialStudent('101', 'Aditia Pratama', 'L', 82, 85, 84, 85, 86, 80, 85),
@@ -309,13 +389,25 @@ function createInitialStudent(
   };
 }
 
-export function loadClassGrades(classGrade: ClassGrade): StudentGrade[] {
+export function loadClassGrades(
+  classGrade: ClassGrade,
+  workspaceId: string = DEFAULT_WORKSPACE_ID
+): StudentGrade[] {
   try {
-    const raw = localStorage.getItem(`${STORAGE_KEY_PREFIX}${classGrade}`);
+    let raw = localStorage.getItem(scopedKey(workspaceId, `grades_${classGrade}`));
+    if (!raw && isDefaultWorkspace(workspaceId)) {
+      raw = localStorage.getItem(`${LEGACY_STORAGE_KEY_PREFIX}${classGrade}`);
+      if (raw) {
+        localStorage.setItem(
+          scopedKey(workspaceId, `grades_${classGrade}`),
+          raw
+        );
+      }
+    }
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        const kktp = loadSchoolInfo().kktp;
+        const kktp = loadSchoolInfo(workspaceId).kktp;
         return parsed.map((item) => normalizeStudentGrade(item, kktp));
       }
     }
@@ -323,43 +415,91 @@ export function loadClassGrades(classGrade: ClassGrade): StudentGrade[] {
     console.error('Error reading localStorage:', err);
   }
 
-  // Fallback to initial sample data
-  const initial = initialSampleData[classGrade] || [];
-  saveClassGrades(classGrade, initial);
-  return initial;
+  // Only default Lokojuli workspace seeds sample data; other schools start cleanly empty!
+  if (isDefaultWorkspace(workspaceId)) {
+    const initial = initialSampleData[classGrade] || [];
+    saveClassGrades(classGrade, initial, workspaceId);
+    return initial;
+  }
+  return [];
 }
 
-export function saveClassGrades(classGrade: ClassGrade, data: StudentGrade[]): void {
+export function saveClassGrades(
+  classGrade: ClassGrade,
+  data: StudentGrade[],
+  workspaceId: string = DEFAULT_WORKSPACE_ID
+): void {
   try {
-    localStorage.setItem(`${STORAGE_KEY_PREFIX}${classGrade}`, JSON.stringify(data));
+    const serialized = JSON.stringify(data);
+    localStorage.setItem(
+      scopedKey(workspaceId, `grades_${classGrade}`),
+      serialized
+    );
+    if (isDefaultWorkspace(workspaceId)) {
+      localStorage.setItem(`${LEGACY_STORAGE_KEY_PREFIX}${classGrade}`, serialized);
+    }
   } catch (err) {
     console.error('Error writing to localStorage:', err);
   }
 }
 
-export function loadSchoolInfo(): SchoolInfo {
+export function loadSchoolInfo(
+  workspaceId: string = DEFAULT_WORKSPACE_ID
+): SchoolInfo {
   try {
-    const raw = localStorage.getItem(SCHOOL_INFO_KEY);
+    let raw = localStorage.getItem(scopedKey(workspaceId, 'school_info'));
+    if (!raw && isDefaultWorkspace(workspaceId)) {
+      raw = localStorage.getItem(LEGACY_SCHOOL_INFO_KEY);
+      if (raw) {
+        localStorage.setItem(scopedKey(workspaceId, 'school_info'), raw);
+      }
+    }
     if (raw) {
-      return { ...defaultSchoolInfo, ...JSON.parse(raw) };
+      const base = isDefaultWorkspace(workspaceId)
+        ? defaultSchoolInfo
+        : createNeutralSchoolInfo();
+      return { ...base, ...JSON.parse(raw) };
     }
   } catch (err) {
     console.error('Error reading school info:', err);
   }
-  return defaultSchoolInfo;
+  return isDefaultWorkspace(workspaceId)
+    ? defaultSchoolInfo
+    : createNeutralSchoolInfo();
 }
 
-export function saveSchoolInfo(info: SchoolInfo): void {
+export function saveSchoolInfo(
+  info: SchoolInfo,
+  workspaceId: string = DEFAULT_WORKSPACE_ID
+): void {
   try {
-    localStorage.setItem(SCHOOL_INFO_KEY, JSON.stringify(info));
+    const serialized = JSON.stringify(info);
+    localStorage.setItem(scopedKey(workspaceId, 'school_info'), serialized);
+    if (isDefaultWorkspace(workspaceId)) {
+      localStorage.setItem(LEGACY_SCHOOL_INFO_KEY, serialized);
+    }
   } catch (err) {
     console.error('Error writing school info:', err);
   }
 }
 
-export function loadClassAttendance(classGrade: ClassGrade): ClassAttendanceSession[] {
+export function loadClassAttendance(
+  classGrade: ClassGrade,
+  workspaceId: string = DEFAULT_WORKSPACE_ID
+): ClassAttendanceSession[] {
   try {
-    const raw = localStorage.getItem(`${ATTENDANCE_KEY_PREFIX}${classGrade}`);
+    let raw = localStorage.getItem(
+      scopedKey(workspaceId, `attendance_${classGrade}`)
+    );
+    if (!raw && isDefaultWorkspace(workspaceId)) {
+      raw = localStorage.getItem(`${LEGACY_ATTENDANCE_KEY_PREFIX}${classGrade}`);
+      if (raw) {
+        localStorage.setItem(
+          scopedKey(workspaceId, `attendance_${classGrade}`),
+          raw
+        );
+      }
+    }
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) return parsed;
@@ -372,11 +512,38 @@ export function loadClassAttendance(classGrade: ClassGrade): ClassAttendanceSess
 
 export function saveClassAttendance(
   classGrade: ClassGrade,
-  sessions: ClassAttendanceSession[]
+  sessions: ClassAttendanceSession[],
+  workspaceId: string = DEFAULT_WORKSPACE_ID
 ): void {
   try {
-    localStorage.setItem(`${ATTENDANCE_KEY_PREFIX}${classGrade}`, JSON.stringify(sessions));
+    const serialized = JSON.stringify(sessions);
+    localStorage.setItem(
+      scopedKey(workspaceId, `attendance_${classGrade}`),
+      serialized
+    );
+    if (isDefaultWorkspace(workspaceId)) {
+      localStorage.setItem(
+        `${LEGACY_ATTENDANCE_KEY_PREFIX}${classGrade}`,
+        serialized
+      );
+    }
   } catch (err) {
     console.error('Error writing attendance to localStorage:', err);
   }
+}
+
+/**
+ * Seeds clean, isolated local storage when registering a brand new school workspace.
+ */
+export function initializeLocalSchoolWorkspace(
+  workspaceId: string,
+  schoolInfo: SchoolInfo
+): void {
+  saveSchoolInfo(schoolInfo, workspaceId);
+  const tpMap = createInitialTpDefinitionsMap();
+  saveAllTpDefinitions(tpMap, workspaceId);
+  ALL_CLASSES.forEach((cls) => {
+    saveClassGrades(cls, [], workspaceId);
+    saveClassAttendance(cls, [], workspaceId);
+  });
 }

@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx';
-import { AtpRow, ClassCurriculumPackage, ClassGrade, CpRow, CurriculumStoreState } from '../types';
+import { AtpRow, ClassCurriculumPackage, ClassGrade, CpRow, CurriculumStoreState, SchoolInfo } from '../types';
 import { ALL_CURRICULUM_CLASSES, buildCurriculumPackageForClass } from './curriculumGenerator';
 
 export interface CurriculumImportReport {
@@ -344,7 +344,8 @@ function parseAtpRowsFromSheet(sheetName: string, rows: unknown[][]): AtpRow[] {
 export async function parseCurriculumWorkbook(
   file: File,
   previousStore?: CurriculumStoreState,
-  fallbackClass?: ClassGrade
+  fallbackClass?: ClassGrade,
+  schoolInfo?: Partial<SchoolInfo> | null
 ): Promise<{ store: CurriculumStoreState; report: CurriculumImportReport }> {
   const buffer = await file.arrayBuffer();
   const workbook = XLSX.read(new Uint8Array(buffer), { type: 'array' });
@@ -468,7 +469,8 @@ export async function parseCurriculumWorkbook(
       finalCpRows,
       finalAtpRows,
       finalCpSheet,
-      finalAtpSheet
+      finalAtpSheet,
+      schoolInfo
     );
 
     classes[cls] = pkg;

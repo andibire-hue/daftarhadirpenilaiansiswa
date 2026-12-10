@@ -15,6 +15,7 @@ import { PrintAttendanceSheet } from './components/PrintAttendanceSheet';
 import { PrintPreviewModal } from './components/PrintPreviewModal';
 import { LearningToolsPanel } from './components/LearningToolsPanel';
 import { TpDefinitionPanel } from './components/TpDefinitionPanel';
+import { SchoolLoginScreen } from './components/SchoolLoginScreen';
 import {
   StudentGrade,
   ClassGrade,
@@ -24,6 +25,7 @@ import {
   CurriculumStoreState,
 } from './types';
 import {
+  DEFAULT_WORKSPACE_ID,
   loadAllTpDefinitions,
   saveAllTpDefinitions,
   loadClassGrades,
@@ -40,7 +42,12 @@ import {
 } from './utils/curriculumStorage';
 import {
   bootstrapCloudFromLocalIfEmpty,
+  clearActiveSchoolSession,
+  consumeSyncParamFromUrl,
   getActiveWorkspaceId,
+  hasSavedActiveSession,
+  loginToSchoolWorkspace,
+  markActiveSchoolSession,
   setActiveWorkspaceId,
   subscribeWorkspaceCloudData,
   syncClassAttendanceToCloud,
@@ -48,6 +55,7 @@ import {
   syncCurriculumStoreToCloud,
   syncSchoolInfoToCloud,
   syncTpDefinitionToCloud,
+  upsertSavedSchoolOnDevice,
 } from './utils/cloudSync';
 import {
   calculateFinalScoreFromList,
@@ -86,20 +94,43 @@ const ALL_CLASSES: ClassGrade[] = [
 ];
 
 export default function App() {
+  const [pendingSyncCode] = useState<string | null>(() => consumeSyncParamFromUrl());
+  const [workspaceId, setWorkspaceId] = useState<string>(() => getActiveWorkspaceId());
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(
+    () => !pendingSyncCode && hasSavedActiveSession()
+  );
+  const [isResolvingSyncLink, setIsResolvingSyncLink] = useState<boolean>(() =>
+    Boolean(pendingSyncCode)
+  );
+  const [loginPrompt, setLoginPrompt] = useState<{
+    code: string;
+    needsPin: boolean;
+    schoolName: string;
+    error: string | null;
+  }>({
+    code: '',
+    needsPin: false,
+    schoolName: '',
+    error: null,
+  });
+
   const [currentClass, setCurrentClass] = useState<ClassGrade>('Kelas 1');
   const [activeSection, setActiveSection] = useState<
     'grades' | 'attendance' | 'curriculum'
   >('grades');
   const [students, setStudents] = useState<StudentGrade[]>([]);
   const [attendanceSessions, setAttendanceSessions] = useState<ClassAttendanceSession[]>([]);
-  const [curriculumStore, setCurriculumStore] = useState<CurriculumStoreState>(
-    () => loadCurriculumStore()
-  );
+  const [curriculumStore, setCurriculumStore] = useState<CurriculumStoreState>(() => {
+    const ws = getActiveWorkspaceId();
+    return loadCurriculumStore(ws, loadSchoolInfo(ws));
+  });
   const [tpDefinitions, setTpDefinitions] = useState<
     Record<ClassGrade, ClassTpDefinition>
-  >(() => loadAllTpDefinitions());
+  >(() => loadAllTpDefinitions(getActiveWorkspaceId()));
   const [editingStudent, setEditingStudent] = useState<StudentGrade | null>(null);
-  const [schoolInfo, setSchoolInfo] = useState<SchoolInfo>(loadSchoolInfo());
+  const [schoolInfo, setSchoolInfo] = useState<SchoolInfo>(() =>
+    loadSchoolInfo(getActiveWorkspaceId())
+  );
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isSelfRegOpen, setIsSelfRegOpen] = useState(false);
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
@@ -126,7 +157,6 @@ export default function App() {
     onConfirm: () => {},
   });
 
-  const [workspaceId, setWorkspaceId] = useState<string>(() => getActiveWorkspaceId());
   const [cloudSyncStatus, setCloudSyncStatus] = useState<CloudSyncStatus>('syncing');
   const currentClassRef = useRef<ClassGrade>(currentClass);
   const cloudStudentIdsRef = useRef<Set<string>>(new Set());
@@ -150,16 +180,7 @@ export default function App() {
     'Kelas 6': 0,
   });
 
-  // Load students and attendance for active class and compute counts
-  useEffect(() => {
-    const loaded = loadClassGrades(currentClass);
-    const loadedAttendance = loadClassAttendance(currentClass);
-    setStudents(loaded);
-    setAttendanceSessions(loadedAttendance);
-    refreshAllCounts();
-  }, [currentClass]);
-
-  const refreshAllCounts = () => {
+  const refreshAllCounts = (wsId: string = workspaceId) => {
     const counts: Record<ClassGrade, number> = {
       'Kelas 1': 0,
       'Kelas 2': 0,
@@ -169,14 +190,98 @@ export default function App() {
       'Kelas 6': 0,
     };
     ALL_CLASSES.forEach((cls) => {
-      const list = loadClassGrades(cls);
+      const list = loadClassGrades(cls, wsId);
       counts[cls] = list.length;
     });
     setStudentCounts(counts);
   };
 
-  // Automatic Zero-Login Cloud Sync (Komputer & HP)
+  const loadScopedWorkspaceIntoState = (wsId: string, resetClass = true) => {
+    const info = loadSchoolInfo(wsId);
+    const tpDefs = loadAllTpDefinitions(wsId);
+    const curr = loadCurriculumStore(wsId, info);
+    const targetCls: ClassGrade = resetClass ? 'Kelas 1' : currentClassRef.current;
+
+    if (resetClass) {
+      setCurrentClass('Kelas 1');
+    }
+    setEditingStudent(null);
+    setSchoolInfo(info);
+    setTpDefinitions(tpDefs);
+    setCurriculumStore(curr);
+    setStudents(loadClassGrades(targetCls, wsId));
+    setAttendanceSessions(loadClassAttendance(targetCls, wsId));
+    refreshAllCounts(wsId);
+  };
+
+  // Update browser tab title dynamically to match the active school
   useEffect(() => {
+    if (isAuthenticated && schoolInfo.schoolName) {
+      document.title = `Sistem Nilai PJOK - ${schoolInfo.schoolName}`;
+    } else {
+      document.title = 'Sistem Pengolahan Nilai PJOK SD';
+    }
+  }, [isAuthenticated, schoolInfo.schoolName]);
+
+  // Resolve incoming ?sync= link on startup
+  useEffect(() => {
+    if (!pendingSyncCode) return;
+    let active = true;
+
+    const resolveSyncLink = async () => {
+      try {
+        const res = await loginToSchoolWorkspace({ workspaceId: pendingSyncCode });
+        if (!active) return;
+        if (res.ok) {
+          setWorkspaceId(res.workspaceId);
+          loadScopedWorkspaceIntoState(res.workspaceId, true);
+          setActiveSection('grades');
+          setIsAuthenticated(true);
+          showToast(
+            `Terhubung ke ruang data "${res.schoolName || res.workspaceId}".`
+          );
+        } else {
+          setLoginPrompt({
+            code: res.workspaceId || pendingSyncCode,
+            needsPin: Boolean(res.needsPin),
+            schoolName: res.schoolName || '',
+            error: res.error || null,
+          });
+          setIsAuthenticated(false);
+        }
+      } catch {
+        if (!active) return;
+        setLoginPrompt({
+          code: pendingSyncCode,
+          needsPin: false,
+          schoolName: '',
+          error: 'Gagal membuka link sinkronisasi sekolah. Silakan coba masuk manual.',
+        });
+        setIsAuthenticated(false);
+      } finally {
+        if (active) setIsResolvingSyncLink(false);
+      }
+    };
+
+    void resolveSyncLink();
+    return () => {
+      active = false;
+    };
+  }, [pendingSyncCode]);
+
+  // Load students and attendance for active class & workspace
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const loaded = loadClassGrades(currentClass, workspaceId);
+    const loadedAttendance = loadClassAttendance(currentClass, workspaceId);
+    setStudents(loaded);
+    setAttendanceSessions(loadedAttendance);
+    refreshAllCounts(workspaceId);
+  }, [currentClass, workspaceId, isAuthenticated]);
+
+  // Automatic Cross-Device Cloud Sync (Komputer & HP) strictly scoped to workspaceId
+  useEffect(() => {
+    if (!isAuthenticated) return;
     let unsubCloud: (() => void) | null = null;
     let isMounted = true;
 
@@ -210,7 +315,7 @@ export default function App() {
             cloudStudentIdsRef.current = cloudIds;
             const activeCls = currentClassRef.current;
             setStudents(byClass[activeCls] || []);
-            refreshAllCounts();
+            refreshAllCounts(workspaceId);
             setCloudSyncStatus('synced');
           },
           onAttendanceByClass: (byClass, cloudIds) => {
@@ -250,7 +355,7 @@ export default function App() {
       isMounted = false;
       if (unsubCloud) unsubCloud();
     };
-  }, [workspaceId]);
+  }, [workspaceId, isAuthenticated]);
 
   useEffect(() => {
     return () => {
@@ -275,26 +380,37 @@ export default function App() {
     setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
   };
 
-  const handleChangeWorkspaceId = (
-    newCode: string
-  ): { ok: boolean; error?: string } => {
-    try {
-      const normalized = setActiveWorkspaceId(newCode);
-      if (normalized === workspaceId) {
-        return { ok: true };
-      }
-      setWorkspaceId(normalized);
-      showToast(`Ruang data beralih ke "${normalized}". Menyinkronkan data...`);
-      return { ok: true };
-    } catch (err) {
-      return {
-        ok: false,
-        error:
-          err instanceof Error
-            ? err.message
-            : 'Kode ruang data minimal 6 karakter (huruf, angka, _, -).',
-      };
+  const handleAuthenticatedSchool = (
+    nextWorkspaceId: string,
+    isNewRegistration = false
+  ) => {
+    setActiveWorkspaceId(nextWorkspaceId);
+    markActiveSchoolSession();
+    setWorkspaceId(nextWorkspaceId);
+    setLoginPrompt({ code: '', needsPin: false, schoolName: '', error: null });
+    loadScopedWorkspaceIntoState(nextWorkspaceId, true);
+    setActiveSection('grades');
+    setIsAuthenticated(true);
+    if (isNewRegistration) {
+      showToast(
+        `Ruang sekolah baru siap! Kode Sekolah Anda: "${nextWorkspaceId}". Simpan kode ini untuk login di perangkat lain.`
+      );
+    } else {
+      const info = loadSchoolInfo(nextWorkspaceId);
+      showToast(`Selamat datang di ruang data ${info.schoolName}.`);
     }
+  };
+
+  const handleExitToSchoolPortal = (message: string) => {
+    clearActiveSchoolSession();
+    setEditingStudent(null);
+    setIsSettingsOpen(false);
+    setIsSelfRegOpen(false);
+    setIsUploadModalOpen(false);
+    setPrintPreviewMode(null);
+    setLoginPrompt({ code: '', needsPin: false, schoolName: '', error: null });
+    setIsAuthenticated(false);
+    showToast(message);
   };
 
   const handleCopySyncLink = () => {
@@ -306,14 +422,14 @@ export default function App() {
         .writeText(shareUrl)
         .then(() => {
           showToast(
-            'Link sinkronisasi berhasil disalin! Buka link ini di HP/komputer lain tanpa login Google.'
+            'Link sinkronisasi sekolah berhasil disalin! Buka link ini di HP/komputer lain tanpa login Google.'
           );
         })
         .catch(() => {
-          showToast(`Gunakan kode ruang data "${workspaceId}" di perangkat lain.`, 'success');
+          showToast(`Gunakan kode sekolah "${workspaceId}" di perangkat lain.`, 'success');
         });
     } else {
-      showToast(`Gunakan kode ruang data "${workspaceId}" di perangkat lain.`, 'success');
+      showToast(`Gunakan kode sekolah "${workspaceId}" di perangkat lain.`, 'success');
     }
   };
 
@@ -336,11 +452,11 @@ export default function App() {
     try {
       await syncSchoolInfoToCloud(
         workspaceId,
-        loadSchoolInfo(),
+        loadSchoolInfo(workspaceId),
         hasCloudSettingsRef.current
       );
       hasCloudSettingsRef.current = true;
-      const latestTpMap = loadAllTpDefinitions();
+      const latestTpMap = loadAllTpDefinitions(workspaceId);
       for (const cls of ALL_CLASSES) {
         await syncTpDefinitionToCloud(
           workspaceId,
@@ -350,13 +466,13 @@ export default function App() {
         await syncClassStudentsToCloud(
           workspaceId,
           cls,
-          loadClassGrades(cls),
+          loadClassGrades(cls, workspaceId),
           cloudStudentIdsRef.current
         );
         await syncClassAttendanceToCloud(
           workspaceId,
           cls,
-          loadClassAttendance(cls),
+          loadClassAttendance(cls, workspaceId),
           cloudSessionIdsRef.current
         );
       }
@@ -421,10 +537,10 @@ export default function App() {
     }
 
     setStudents(updatedList);
-    saveClassGrades(currentClass, updatedList);
+    saveClassGrades(currentClass, updatedList, workspaceId);
     pushStudentsCloud(currentClass, updatedList);
     setEditingStudent(null);
-    refreshAllCounts();
+    refreshAllCounts(workspaceId);
   };
 
   // Inline quick grade update directly from GradeTable
@@ -481,7 +597,7 @@ export default function App() {
     });
 
     setStudents(updatedList);
-    saveClassGrades(currentClass, updatedList);
+    saveClassGrades(currentClass, updatedList, workspaceId);
     pushStudentsCloud(currentClass, updatedList);
     setEditingStudent((curr) => {
       if (!curr || curr.id !== studentId) return curr;
@@ -494,7 +610,7 @@ export default function App() {
     targetClass: ClassGrade,
     data: Omit<StudentGrade, 'id' | 'updatedAt'>
   ) => {
-    const existingList = loadClassGrades(targetClass);
+    const existingList = loadClassGrades(targetClass, workspaceId);
     const normalizedName = data.name.trim().toLowerCase();
     // Prioritize exact name match (or matching NIS when name matches / self-reg)
     const existingIndex = existingList.findIndex(
@@ -525,14 +641,14 @@ export default function App() {
       showToast(`Data mandiri "${data.name}" berhasil ditambahkan ke ${targetClass}.`);
     }
 
-    saveClassGrades(targetClass, updatedList);
+    saveClassGrades(targetClass, updatedList, workspaceId);
     pushStudentsCloud(targetClass, updatedList);
     if (targetClass === currentClass) {
       setStudents(updatedList);
     } else {
       setCurrentClass(targetClass);
     }
-    refreshAllCounts();
+    refreshAllCounts(workspaceId);
   };
 
   // Batch add/update students from text import (merges existing names instead of duplicating)
@@ -540,7 +656,7 @@ export default function App() {
     targetClass: ClassGrade,
     newStudentsData: Array<Omit<StudentGrade, 'id' | 'updatedAt'>>
   ) => {
-    const existingList = [...loadClassGrades(targetClass)];
+    const existingList = [...loadClassGrades(targetClass, workspaceId)];
     let addedCount = 0;
     let updatedCount = 0;
     const toPrepend: StudentGrade[] = [];
@@ -569,14 +685,14 @@ export default function App() {
     });
 
     const updatedList = [...toPrepend, ...existingList];
-    saveClassGrades(targetClass, updatedList);
+    saveClassGrades(targetClass, updatedList, workspaceId);
     pushStudentsCloud(targetClass, updatedList);
     if (targetClass === currentClass) {
       setStudents(updatedList);
     } else {
       setCurrentClass(targetClass);
     }
-    refreshAllCounts();
+    refreshAllCounts(workspaceId);
     showToast(
       `Berhasil memproses ${newStudentsData.length} siswa di ${targetClass} (${addedCount} baru, ${updatedCount} diperbarui).`
     );
@@ -686,14 +802,14 @@ export default function App() {
         [targetClass]: effectiveTp,
       };
       setTpDefinitions(nextMap);
-      saveAllTpDefinitions(nextMap);
+      saveAllTpDefinitions(nextMap, workspaceId);
       syncTpDefinitionToCloud(workspaceId, effectiveTp, cloudTpKeysRef.current).catch(
         () => setCloudSyncStatus('error')
       );
     }
 
     const activeTpCount = getTpListFromDefinition(effectiveTp).length;
-    const existingList = loadClassGrades(targetClass);
+    const existingList = loadClassGrades(targetClass, workspaceId);
     const mergedList = mergeUploadedStudentsWithExisting(
       existingList,
       uploadedStudents,
@@ -703,7 +819,7 @@ export default function App() {
       recalculateStudentWithTpCount(s, activeTpCount, schoolInfo.kktp)
     );
 
-    saveClassGrades(targetClass, finalList);
+    saveClassGrades(targetClass, finalList, workspaceId);
     pushStudentsCloud(targetClass, finalList);
     if (targetClass === currentClass) {
       setStudents(finalList);
@@ -711,7 +827,7 @@ export default function App() {
       setCurrentClass(targetClass);
     }
 
-    refreshAllCounts();
+    refreshAllCounts(workspaceId);
     showToast(
       `Berhasil mengimpor ${uploadedStudents.length} siswa dari Excel ke ${targetClass} (${
         mode === 'replace' ? 'Sinkron Penuh' : 'Gabung & Perbarui'
@@ -752,7 +868,7 @@ export default function App() {
       }
 
       const activeTpCount = getTpListFromDefinition(effectiveTp).length;
-      const existingList = loadClassGrades(sheet.classGrade);
+      const existingList = loadClassGrades(sheet.classGrade, workspaceId);
       const mergedList = mergeUploadedStudentsWithExisting(
         existingList,
         sheet.students,
@@ -762,7 +878,7 @@ export default function App() {
         recalculateStudentWithTpCount(s, activeTpCount, schoolInfo.kktp)
       );
 
-      saveClassGrades(sheet.classGrade, finalList);
+      saveClassGrades(sheet.classGrade, finalList, workspaceId);
       pushStudentsCloud(sheet.classGrade, finalList);
       if (sheet.classGrade === currentClass) {
         setStudents(finalList);
@@ -772,10 +888,10 @@ export default function App() {
 
     if (tpUpdated) {
       setTpDefinitions(nextTpMap);
-      saveAllTpDefinitions(nextTpMap);
+      saveAllTpDefinitions(nextTpMap, workspaceId);
     }
 
-    refreshAllCounts();
+    refreshAllCounts(workspaceId);
     showToast(
       `Berhasil mengimpor ${totalImported} siswa ke ${sheets.length} kelas dari file Excel!`
     );
@@ -791,15 +907,15 @@ export default function App() {
       confirmLabel: 'Ya, Hapus Siswa',
       variant: 'danger',
       onConfirm: () => {
-        const currentList = loadClassGrades(targetClass);
+        const currentList = loadClassGrades(targetClass, workspaceId);
         const updatedList = currentList.filter((s) => s.id !== id);
-        saveClassGrades(targetClass, updatedList);
+        saveClassGrades(targetClass, updatedList, workspaceId);
         pushStudentsCloud(targetClass, updatedList);
         setStudents(updatedList);
         setEditingStudent((curr) => (curr?.id === id ? null : curr));
 
         // Clean deleted student's record from attendance sessions in this class
-        const currentSessions = loadClassAttendance(targetClass);
+        const currentSessions = loadClassAttendance(targetClass, workspaceId);
         if (currentSessions.length > 0) {
           const cleanedSessions = currentSessions.map((ses) => {
             if (!(id in ses.records)) return ses;
@@ -807,12 +923,12 @@ export default function App() {
             delete nextRecords[id];
             return { ...ses, records: nextRecords };
           });
-          saveClassAttendance(targetClass, cleanedSessions);
+          saveClassAttendance(targetClass, cleanedSessions, workspaceId);
           pushAttendanceCloud(targetClass, cleanedSessions);
           setAttendanceSessions(cleanedSessions);
         }
 
-        refreshAllCounts();
+        refreshAllCounts(workspaceId);
         closeConfirmDialog();
         showToast(`Data nilai "${name}" telah dihapus.`);
       },
@@ -829,19 +945,20 @@ export default function App() {
       confirmLabel: 'Ya, Hapus Semua',
       variant: 'danger',
       onConfirm: () => {
-        saveClassGrades(targetClass, []);
+        saveClassGrades(targetClass, [], workspaceId);
         pushStudentsCloud(targetClass, []);
         setStudents([]);
         setEditingStudent(null);
-        refreshAllCounts();
+        refreshAllCounts(workspaceId);
         closeConfirmDialog();
         showToast(`Seluruh data siswa di ${targetClass} telah dikosongkan.`);
       },
     });
   };
 
-  // Reset class sample data
+  // Reset class sample data (strictly available only on default Lokojuli workspace)
   const handleResetClassData = () => {
+    if (workspaceId !== DEFAULT_WORKSPACE_ID) return;
     const targetClass = currentClass;
     setConfirmDialog({
       isOpen: true,
@@ -857,10 +974,10 @@ export default function App() {
           recalculateStudentWithTpCount(s, activeTpCount, schoolInfo.kktp)
         );
         setStudents(sample);
-        saveClassGrades(targetClass, sample);
+        saveClassGrades(targetClass, sample, workspaceId);
         pushStudentsCloud(targetClass, sample);
         setEditingStudent(null);
-        refreshAllCounts();
+        refreshAllCounts(workspaceId);
         closeConfirmDialog();
         showToast(`Data contoh ${targetClass} berhasil dimuat ulang.`);
       },
@@ -896,7 +1013,7 @@ export default function App() {
   // Save attendance sessions for active class
   const handleSaveAttendanceSessions = (updatedSessions: ClassAttendanceSession[]) => {
     setAttendanceSessions(updatedSessions);
-    saveClassAttendance(currentClass, updatedSessions);
+    saveClassAttendance(currentClass, updatedSessions, workspaceId);
     pushAttendanceCloud(currentClass, updatedSessions);
   };
 
@@ -910,9 +1027,9 @@ export default function App() {
       confirmLabel: 'Ya, Hapus Pertemuan',
       variant: 'danger',
       onConfirm: () => {
-        const currentSessions = loadClassAttendance(targetClass);
+        const currentSessions = loadClassAttendance(targetClass, workspaceId);
         const next = currentSessions.filter((s) => s.date !== dateToDelete);
-        saveClassAttendance(targetClass, next);
+        saveClassAttendance(targetClass, next, workspaceId);
         pushAttendanceCloud(targetClass, next);
         setAttendanceSessions(next);
         closeConfirmDialog();
@@ -934,7 +1051,15 @@ export default function App() {
   // Save school configuration & recalculate student statuses across all classes for new KKTP
   const handleSaveSettings = (newInfo: SchoolInfo) => {
     setSchoolInfo(newInfo);
-    saveSchoolInfo(newInfo);
+    saveSchoolInfo(newInfo, workspaceId);
+    upsertSavedSchoolOnDevice({
+      workspaceId,
+      schoolName: newInfo.schoolName,
+      teacherName: newInfo.teacherName || 'Guru PJOK',
+      npsn: newInfo.npsn,
+      hasPin: Boolean(newInfo.pinHash),
+      verifiedPinHash: newInfo.pinHash || undefined,
+    });
     setCloudSyncStatus('syncing');
     syncSchoolInfoToCloud(workspaceId, newInfo, hasCloudSettingsRef.current)
       .then(() => {
@@ -944,24 +1069,24 @@ export default function App() {
       .catch(() => setCloudSyncStatus('error'));
 
     ALL_CLASSES.forEach((cls) => {
-      const list = loadClassGrades(cls);
+      const list = loadClassGrades(cls, workspaceId);
       const updated = list.map((s) => ({
         ...s,
         status: calculateStatus(s.finalReportScore, newInfo.kktp),
       }));
-      saveClassGrades(cls, updated);
+      saveClassGrades(cls, updated, workspaceId);
       pushStudentsCloud(cls, updated);
       if (cls === currentClass) {
         setStudents(updated);
       }
     });
 
-    showToast('Pengaturan sekolah dan standar KKTP berhasil disimpan.');
+    showToast('Pengaturan sekolah, PIN akses, dan standar KKTP berhasil disimpan.');
   };
 
   const handleUpdateCurriculumStore = (nextStore: CurriculumStoreState) => {
     setCurriculumStore(nextStore);
-    saveCurriculumStore(nextStore);
+    saveCurriculumStore(nextStore, workspaceId);
     setCloudSyncStatus('syncing');
     syncCurriculumStoreToCloud(
       workspaceId,
@@ -993,7 +1118,7 @@ export default function App() {
       [updated.kelas]: normalizedUpdated,
     };
     setTpDefinitions(nextMap);
-    saveAllTpDefinitions(nextMap);
+    saveAllTpDefinitions(nextMap, workspaceId);
     setCloudSyncStatus('syncing');
     syncTpDefinitionToCloud(workspaceId, normalizedUpdated, cloudTpKeysRef.current)
       .then(() => setCloudSyncStatus('synced'))
@@ -1001,12 +1126,14 @@ export default function App() {
 
     // Recalculate all students in this class against the new TP count so averages & Nilai Rapor stay consistent
     const existingClassStudents =
-      updated.kelas === currentClass ? students : loadClassGrades(updated.kelas);
+      updated.kelas === currentClass
+        ? students
+        : loadClassGrades(updated.kelas, workspaceId);
     if (existingClassStudents.length > 0) {
       const recalculated = existingClassStudents.map((s) =>
         recalculateStudentWithTpCount(s, nextTpList.length, schoolInfo.kktp)
       );
-      saveClassGrades(updated.kelas, recalculated);
+      saveClassGrades(updated.kelas, recalculated, workspaceId);
       pushStudentsCloud(updated.kelas, recalculated);
       if (updated.kelas === currentClass) {
         setStudents(recalculated);
@@ -1018,6 +1145,50 @@ export default function App() {
     );
   };
 
+  const toastElement = notification ? (
+    <div
+      className={`fixed bottom-5 right-5 z-[70] flex items-center gap-2 px-4 py-3 rounded-xl shadow-xl text-xs sm:text-sm font-semibold border animate-in fade-in slide-in-from-bottom-3 duration-200 no-print ${
+        notification.type === 'error'
+          ? 'bg-red-950 text-white border-red-800'
+          : 'bg-slate-900 text-white border-slate-700'
+      }`}
+    >
+      {notification.type === 'error' ? (
+        <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+      ) : (
+        <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+      )}
+      <span>{notification.message}</span>
+    </div>
+  ) : null;
+
+  if (isResolvingSyncLink) {
+    return (
+      <div className="min-h-screen bg-slate-100 flex items-center justify-center p-6">
+        <div className="bg-white rounded-xl border border-slate-200 shadow-xs px-6 py-5 text-center space-y-2">
+          <div className="w-6 h-6 border-2 border-blue-700 border-t-transparent rounded-full animate-spin mx-auto" />
+          <p className="text-sm font-bold text-slate-900">Membuka ruang data sekolah...</p>
+          <p className="text-xs text-slate-500">Memeriksa akses dan menyinkronkan data</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return (
+      <>
+        <SchoolLoginScreen
+          initialWorkspaceCode={loginPrompt.code}
+          initialNeedsPin={loginPrompt.needsPin}
+          initialPromptSchoolName={loginPrompt.schoolName}
+          initialError={loginPrompt.error}
+          onAuthenticated={handleAuthenticatedSchool}
+        />
+        {toastElement}
+      </>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800 pb-16">
       <div className="max-w-[1400px] mx-auto px-4 sm:px-6 pt-5">
@@ -1028,7 +1199,14 @@ export default function App() {
             workspaceId={workspaceId}
             cloudSyncStatus={cloudSyncStatus}
             onManualCloudSync={handleManualCloudSync}
-            onChangeWorkspaceId={handleChangeWorkspaceId}
+            onSwitchSchool={() =>
+              handleExitToSchoolPortal(
+                'Pilih atau daftarkan sekolah pada portal di bawah ini.'
+              )
+            }
+            onLogoutSchool={() =>
+              handleExitToSchoolPortal('Berhasil keluar dari ruang sekolah.')
+            }
             onCopySyncLink={handleCopySyncLink}
             onOpenSettings={() => setIsSettingsOpen(true)}
             onDownloadStandalone={handleDownloadStandaloneHtml}
@@ -1041,23 +1219,7 @@ export default function App() {
             }
           />
 
-          {/* Toast Notification */}
-          {notification && (
-            <div
-              className={`fixed bottom-5 right-5 z-[70] flex items-center gap-2 px-4 py-3 rounded-xl shadow-xl text-xs sm:text-sm font-semibold border animate-in fade-in slide-in-from-bottom-3 duration-200 no-print ${
-                notification.type === 'error'
-                  ? 'bg-red-950 text-white border-red-800'
-                  : 'bg-slate-900 text-white border-slate-700'
-              }`}
-            >
-              {notification.type === 'error' ? (
-                <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
-              ) : (
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-              )}
-              <span>{notification.message}</span>
-            </div>
-          )}
+          {toastElement}
 
           {/* Class Navigation Tabs */}
           <ClassNavigation
@@ -1184,7 +1346,11 @@ export default function App() {
                   onExportExcel={handleExportExcel}
                   onExportCsv={handleExportCsv}
                   onPrint={() => setPrintPreviewMode('grades')}
-                  onResetClassData={handleResetClassData}
+                  onResetClassData={
+                    workspaceId === DEFAULT_WORKSPACE_ID
+                      ? handleResetClassData
+                      : undefined
+                  }
                   onClearClassData={handleClearClassData}
                   onOpenSelfRegistration={() => setIsSelfRegOpen(true)}
                   onOpenUploadModal={() => setIsUploadModalOpen(true)}
@@ -1236,6 +1402,7 @@ export default function App() {
         {/* School Settings Modal */}
         <SchoolSettingsModal
           isOpen={isSettingsOpen}
+          workspaceId={workspaceId}
           schoolInfo={schoolInfo}
           onClose={() => setIsSettingsOpen(false)}
           onSave={handleSaveSettings}
@@ -1258,12 +1425,30 @@ export default function App() {
           defaultClass={currentClass}
           schoolInfo={schoolInfo}
           allClassStudents={{
-            'Kelas 1': currentClass === 'Kelas 1' ? students : loadClassGrades('Kelas 1'),
-            'Kelas 2': currentClass === 'Kelas 2' ? students : loadClassGrades('Kelas 2'),
-            'Kelas 3': currentClass === 'Kelas 3' ? students : loadClassGrades('Kelas 3'),
-            'Kelas 4': currentClass === 'Kelas 4' ? students : loadClassGrades('Kelas 4'),
-            'Kelas 5': currentClass === 'Kelas 5' ? students : loadClassGrades('Kelas 5'),
-            'Kelas 6': currentClass === 'Kelas 6' ? students : loadClassGrades('Kelas 6'),
+            'Kelas 1':
+              currentClass === 'Kelas 1'
+                ? students
+                : loadClassGrades('Kelas 1', workspaceId),
+            'Kelas 2':
+              currentClass === 'Kelas 2'
+                ? students
+                : loadClassGrades('Kelas 2', workspaceId),
+            'Kelas 3':
+              currentClass === 'Kelas 3'
+                ? students
+                : loadClassGrades('Kelas 3', workspaceId),
+            'Kelas 4':
+              currentClass === 'Kelas 4'
+                ? students
+                : loadClassGrades('Kelas 4', workspaceId),
+            'Kelas 5':
+              currentClass === 'Kelas 5'
+                ? students
+                : loadClassGrades('Kelas 5', workspaceId),
+            'Kelas 6':
+              currentClass === 'Kelas 6'
+                ? students
+                : loadClassGrades('Kelas 6', workspaceId),
           }}
           allTpDefinitions={tpDefinitions}
           onClose={() => setIsUploadModalOpen(false)}

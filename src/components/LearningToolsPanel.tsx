@@ -128,7 +128,8 @@ export const LearningToolsPanel: React.FC<LearningToolsPanelProps> = ({
       const { store: parsedStore, report } = await parseCurriculumWorkbook(
         file,
         store,
-        currentClass
+        currentClass,
+        schoolInfo
       );
       onUpdateStore(parsedStore);
       setImportReport(report);
@@ -163,7 +164,8 @@ export const LearningToolsPanel: React.FC<LearningToolsPanelProps> = ({
       pkg.cpRows,
       pkg.atpRows,
       pkg.cpSourceSheet,
-      pkg.atpSourceSheet
+      pkg.atpSourceSheet,
+      schoolInfo
     );
     updateClassPackage(() => regenerated);
     setEditingMateriId(null);
@@ -335,7 +337,7 @@ export const LearningToolsPanel: React.FC<LearningToolsPanelProps> = ({
             <button
               type="button"
               onClick={() => {
-                downloadCurriculumTemplateExcel();
+                downloadCurriculumTemplateExcel(schoolInfo);
                 onNotify(
                   'Template Excel CP & ATP Kelas 1-6 (.xlsx) berhasil diunduh!'
                 );

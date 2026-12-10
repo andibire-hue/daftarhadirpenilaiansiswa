@@ -16,6 +16,10 @@
           "minLength": 1,
           "maxLength": 150
         },
+        "npsn": {
+          "type": "string",
+          "maxLength": 20
+        },
         "subject": {
           "type": "string",
           "minLength": 1,
@@ -49,6 +53,10 @@
         },
         "kktp": {
           "type": "number"
+        },
+        "pinHash": {
+          "type": "string",
+          "maxLength": 128
         },
         "createdAt": {
           "type": "string",
