@@ -25,6 +25,8 @@ import {
   CurriculumStoreState,
 } from './types';
 import {
+  createInitialTpDefinitionsMap,
+  createNeutralSchoolInfo,
   getStarterGradesForClass,
   loadAllTpDefinitions,
   saveAllTpDefinitions,
@@ -35,6 +37,7 @@ import {
   loadClassAttendance,
   saveClassAttendance,
 } from './utils/storage';
+import { createInitialCurriculumStore } from './utils/curriculumGenerator';
 import {
   loadCurriculumStore,
   saveCurriculumStore,
@@ -43,7 +46,7 @@ import {
   bootstrapCloudFromLocalIfEmpty,
   clearActiveSchoolSession,
   consumeSyncParamFromUrl,
-  getActiveWorkspaceId,
+  getSavedWorkspaceId,
   hasSavedActiveSession,
   loginToSchoolWorkspace,
   markActiveSchoolSession,
@@ -94,9 +97,15 @@ const ALL_CLASSES: ClassGrade[] = [
 
 export default function App() {
   const [pendingSyncCode] = useState<string | null>(() => consumeSyncParamFromUrl());
-  const [workspaceId, setWorkspaceId] = useState<string>(() => getActiveWorkspaceId());
+  const [initialAuthWorkspace] = useState<string>(() => {
+    if (hasSavedActiveSession()) {
+      return getSavedWorkspaceId() || '';
+    }
+    return '';
+  });
+  const [workspaceId, setWorkspaceId] = useState<string>(initialAuthWorkspace);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(
-    () => !pendingSyncCode && hasSavedActiveSession()
+    () => !pendingSyncCode && Boolean(initialAuthWorkspace)
   );
   const [isResolvingSyncLink, setIsResolvingSyncLink] = useState<boolean>(() =>
     Boolean(pendingSyncCode)
@@ -120,15 +129,26 @@ export default function App() {
   const [students, setStudents] = useState<StudentGrade[]>([]);
   const [attendanceSessions, setAttendanceSessions] = useState<ClassAttendanceSession[]>([]);
   const [curriculumStore, setCurriculumStore] = useState<CurriculumStoreState>(() => {
-    const ws = getActiveWorkspaceId();
-    return loadCurriculumStore(ws, loadSchoolInfo(ws));
+    if (initialAuthWorkspace) {
+      return loadCurriculumStore(
+        initialAuthWorkspace,
+        loadSchoolInfo(initialAuthWorkspace)
+      );
+    }
+    return createInitialCurriculumStore(createNeutralSchoolInfo(), false);
   });
   const [tpDefinitions, setTpDefinitions] = useState<
     Record<ClassGrade, ClassTpDefinition>
-  >(() => loadAllTpDefinitions(getActiveWorkspaceId()));
+  >(() =>
+    initialAuthWorkspace
+      ? loadAllTpDefinitions(initialAuthWorkspace)
+      : createInitialTpDefinitionsMap()
+  );
   const [editingStudent, setEditingStudent] = useState<StudentGrade | null>(null);
   const [schoolInfo, setSchoolInfo] = useState<SchoolInfo>(() =>
-    loadSchoolInfo(getActiveWorkspaceId())
+    initialAuthWorkspace
+      ? loadSchoolInfo(initialAuthWorkspace)
+      : createNeutralSchoolInfo()
   );
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isSelfRegOpen, setIsSelfRegOpen] = useState(false);
@@ -270,7 +290,7 @@ export default function App() {
 
   // Load students and attendance for active class & workspace
   useEffect(() => {
-    if (!isAuthenticated) return;
+    if (!isAuthenticated || !workspaceId) return;
     const loaded = loadClassGrades(currentClass, workspaceId);
     const loadedAttendance = loadClassAttendance(currentClass, workspaceId);
     setStudents(loaded);
@@ -280,7 +300,7 @@ export default function App() {
 
   // Automatic Cross-Device Cloud Sync (Komputer & HP) strictly scoped to workspaceId
   useEffect(() => {
-    if (!isAuthenticated) return;
+    if (!isAuthenticated || !workspaceId) return;
     let unsubCloud: (() => void) | null = null;
     let isMounted = true;
 
@@ -381,10 +401,11 @@ export default function App() {
 
   const handleAuthenticatedSchool = (
     nextWorkspaceId: string,
-    isNewRegistration = false
+    isNewRegistration = false,
+    rememberOnDevice = true
   ) => {
-    setActiveWorkspaceId(nextWorkspaceId);
-    markActiveSchoolSession();
+    setActiveWorkspaceId(nextWorkspaceId, rememberOnDevice);
+    markActiveSchoolSession(rememberOnDevice);
     setWorkspaceId(nextWorkspaceId);
     setLoginPrompt({ code: '', needsPin: false, schoolName: '', error: null });
     loadScopedWorkspaceIntoState(nextWorkspaceId, true);

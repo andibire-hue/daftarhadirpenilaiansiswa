@@ -138,9 +138,29 @@ export function getSavedSchoolsOnDevice(): SavedSchoolEntry[] {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
         return parsed.filter(
-          (item) => item && typeof item.workspaceId === 'string' && isValidWorkspaceCode(item.workspaceId)
+          (item) =>
+            item &&
+            typeof item.workspaceId === 'string' &&
+            isValidWorkspaceCode(item.workspaceId)
         );
       }
+    }
+    // Only on the original owner's existing browser where legacy school info already exists locally,
+    // surface their existing SDN Lokojuli workspace in Saved Schools without auto-logging in.
+    const legacySchoolRaw = localStorage.getItem(LEGACY_SCHOOL_INFO_KEY);
+    if (legacySchoolRaw) {
+      const parsedLegacy = JSON.parse(legacySchoolRaw) as Partial<SchoolInfo>;
+      return [
+        {
+          workspaceId: DEFAULT_WORKSPACE_ID,
+          schoolName: String(parsedLegacy.schoolName || 'UPTD SD NEGERI LOKOJULI'),
+          teacherName: String(parsedLegacy.teacherName || 'Guru PJOK'),
+          npsn: parsedLegacy.npsn || '',
+          hasPin: Boolean(parsedLegacy.pinHash),
+          verifiedPinHash: parsedLegacy.pinHash || undefined,
+          lastAccessedAt: new Date().toISOString(),
+        },
+      ];
     }
   } catch {
     // Ignore storage parse errors
@@ -197,33 +217,52 @@ export function consumeSyncParamFromUrl(): string | null {
   return null;
 }
 
+export function getSavedWorkspaceId(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const fromSession = sessionStorage.getItem(WORKSPACE_STORAGE_KEY);
+    if (fromSession && isValidWorkspaceCode(fromSession)) {
+      return normalizeWorkspaceCode(fromSession);
+    }
+    const saved = localStorage.getItem(WORKSPACE_STORAGE_KEY);
+    if (saved && isValidWorkspaceCode(saved)) {
+      return normalizeWorkspaceCode(saved);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return null;
+}
+
 export function hasSavedActiveSession(): boolean {
   if (typeof window === 'undefined') return false;
   try {
     if (localStorage.getItem(MANUAL_LOGOUT_STORAGE_KEY) === '1') {
       return false;
     }
-    if (localStorage.getItem(ACTIVE_SESSION_STORAGE_KEY) === '1') {
-      return true;
+    const hasSession =
+      sessionStorage.getItem(ACTIVE_SESSION_STORAGE_KEY) === '1' ||
+      localStorage.getItem(ACTIVE_SESSION_STORAGE_KEY) === '1';
+    if (!hasSession) {
+      return false;
     }
-    // Preserve seamless entry for returning existing users who already used the app before this update
-    const hasLegacyWorkspace = Boolean(localStorage.getItem(WORKSPACE_STORAGE_KEY));
-    const hasLegacySchool = Boolean(localStorage.getItem(LEGACY_SCHOOL_INFO_KEY));
-    if (hasLegacyWorkspace || hasLegacySchool) {
-      localStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, '1');
-      return true;
-    }
+    return Boolean(getSavedWorkspaceId());
   } catch {
     // Ignore storage errors
   }
   return false;
 }
 
-export function markActiveSchoolSession(): void {
+export function markActiveSchoolSession(rememberOnDevice: boolean = true): void {
   if (typeof window === 'undefined') return;
   try {
     localStorage.removeItem(MANUAL_LOGOUT_STORAGE_KEY);
-    localStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, '1');
+    sessionStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, '1');
+    if (rememberOnDevice) {
+      localStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, '1');
+    } else {
+      localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
+    }
   } catch {
     // Ignore storage errors
   }
@@ -232,6 +271,8 @@ export function markActiveSchoolSession(): void {
 export function clearActiveSchoolSession(): void {
   if (typeof window === 'undefined') return;
   try {
+    sessionStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
+    sessionStorage.removeItem(WORKSPACE_STORAGE_KEY);
     localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
     localStorage.setItem(MANUAL_LOGOUT_STORAGE_KEY, '1');
   } catch {
@@ -240,25 +281,13 @@ export function clearActiveSchoolSession(): void {
 }
 
 export function getActiveWorkspaceId(): string {
-  if (typeof window !== 'undefined') {
-    try {
-      const saved = localStorage.getItem(WORKSPACE_STORAGE_KEY);
-      if (saved && isValidWorkspaceCode(saved)) {
-        return normalizeWorkspaceCode(saved);
-      }
-    } catch {
-      // Fallback to default workspace ID if URL or localStorage fails
-    }
-  }
-  try {
-    localStorage.setItem(WORKSPACE_STORAGE_KEY, DEFAULT_WORKSPACE_ID);
-  } catch {
-    // Ignore storage error
-  }
-  return DEFAULT_WORKSPACE_ID;
+  return getSavedWorkspaceId() || '';
 }
 
-export function setActiveWorkspaceId(rawCode: string): string {
+export function setActiveWorkspaceId(
+  rawCode: string,
+  rememberOnDevice: boolean = true
+): string {
   const clean = normalizeWorkspaceCode(rawCode);
   if (!WORKSPACE_ID_REGEX.test(clean)) {
     throw new Error(
@@ -266,7 +295,12 @@ export function setActiveWorkspaceId(rawCode: string): string {
     );
   }
   try {
-    localStorage.setItem(WORKSPACE_STORAGE_KEY, clean);
+    sessionStorage.setItem(WORKSPACE_STORAGE_KEY, clean);
+    if (rememberOnDevice) {
+      localStorage.setItem(WORKSPACE_STORAGE_KEY, clean);
+    } else {
+      localStorage.removeItem(WORKSPACE_STORAGE_KEY);
+    }
   } catch {
     // Ignore storage error
   }
@@ -322,6 +356,7 @@ export async function registerNewSchoolInCloud(params: {
   customCode?: string;
   academicYear?: string;
   semester?: 'Ganjil' | 'Genap';
+  rememberOnDevice?: boolean;
 }): Promise<{ workspaceId: string; schoolInfo: SchoolInfo }> {
   const schoolName = params.schoolName.trim();
   const teacherName = params.teacherName.trim() || 'Guru PJOK';
@@ -408,8 +443,9 @@ export async function registerNewSchoolInCloud(params: {
     false
   );
 
-  setActiveWorkspaceId(candidateId);
-  markActiveSchoolSession();
+  const remember = params.rememberOnDevice !== false;
+  setActiveWorkspaceId(candidateId, remember);
+  markActiveSchoolSession(remember);
   upsertSavedSchoolOnDevice({
     workspaceId: candidateId,
     schoolName: schoolInfo.schoolName,
@@ -425,6 +461,7 @@ export async function registerNewSchoolInCloud(params: {
 export async function loginToSchoolWorkspace(params: {
   workspaceId: string;
   pin?: string;
+  rememberOnDevice?: boolean;
 }): Promise<{
   ok: boolean;
   workspaceId: string;
@@ -516,8 +553,9 @@ export async function loginToSchoolWorkspace(params: {
     }
   }
 
-  setActiveWorkspaceId(effectiveWorkspaceId);
-  markActiveSchoolSession();
+  const remember = params.rememberOnDevice !== false;
+  setActiveWorkspaceId(effectiveWorkspaceId, remember);
+  markActiveSchoolSession(remember);
   upsertSavedSchoolOnDevice({
     workspaceId: effectiveWorkspaceId,
     schoolName: lookup.schoolName || effectiveWorkspaceId,

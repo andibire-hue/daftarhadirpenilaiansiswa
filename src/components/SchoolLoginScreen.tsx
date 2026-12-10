@@ -16,7 +16,6 @@ import {
 } from 'lucide-react';
 import { SavedSchoolEntry } from '../types';
 import {
-  DEFAULT_WORKSPACE_ID,
   getSavedSchoolsOnDevice,
   loginToSchoolWorkspace,
   registerNewSchoolInCloud,
@@ -28,7 +27,11 @@ interface SchoolLoginScreenProps {
   initialNeedsPin?: boolean;
   initialPromptSchoolName?: string;
   initialError?: string | null;
-  onAuthenticated: (workspaceId: string, isNewRegistration?: boolean) => void;
+  onAuthenticated: (
+    workspaceId: string,
+    isNewRegistration?: boolean,
+    rememberOnDevice?: boolean
+  ) => void;
 }
 
 export const SchoolLoginScreen: React.FC<SchoolLoginScreenProps> = ({
@@ -51,6 +54,7 @@ export const SchoolLoginScreen: React.FC<SchoolLoginScreenProps> = ({
   const [matchedSchoolName, setMatchedSchoolName] = useState(initialPromptSchoolName);
   const [loginError, setLoginError] = useState<string | null>(initialError);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const [rememberOnDevice, setRememberOnDevice] = useState(true);
 
   // Register form state
   const [regSchoolName, setRegSchoolName] = useState('');
@@ -79,10 +83,6 @@ export const SchoolLoginScreen: React.FC<SchoolLoginScreenProps> = ({
     }
   }, [initialWorkspaceCode, initialNeedsPin, initialPromptSchoolName, initialError]);
 
-  const hasDefaultInSaved = savedSchools.some(
-    (s) => s.workspaceId === DEFAULT_WORKSPACE_ID
-  );
-
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError(null);
@@ -97,11 +97,12 @@ export const SchoolLoginScreen: React.FC<SchoolLoginScreenProps> = ({
       const res = await loginToSchoolWorkspace({
         workspaceId: trimmedCode,
         pin: requiresPin ? loginPin : loginPin || undefined,
+        rememberOnDevice,
       });
 
       if (res.ok) {
         setSavedSchools(getSavedSchoolsOnDevice());
-        onAuthenticated(res.workspaceId, false);
+        onAuthenticated(res.workspaceId, false, rememberOnDevice);
         return;
       }
 
@@ -128,10 +129,13 @@ export const SchoolLoginScreen: React.FC<SchoolLoginScreenProps> = ({
     setLoginError(null);
     setIsLoggingIn(true);
     try {
-      const res = await loginToSchoolWorkspace({ workspaceId });
+      const res = await loginToSchoolWorkspace({
+        workspaceId,
+        rememberOnDevice,
+      });
       if (res.ok) {
         setSavedSchools(getSavedSchoolsOnDevice());
-        onAuthenticated(res.workspaceId, false);
+        onAuthenticated(res.workspaceId, false, rememberOnDevice);
         return;
       }
       setActiveTab('login');
@@ -178,10 +182,14 @@ export const SchoolLoginScreen: React.FC<SchoolLoginScreenProps> = ({
         teacherName: regTeacherName.trim(),
         npsn: regNpsn.trim() || undefined,
         pin: regPin.trim() || undefined,
-        customCode: showCustomCodeField && regCustomCode.trim() ? regCustomCode.trim() : undefined,
+        customCode:
+          showCustomCodeField && regCustomCode.trim()
+            ? regCustomCode.trim()
+            : undefined,
+        rememberOnDevice,
       });
       setSavedSchools(getSavedSchoolsOnDevice());
-      onAuthenticated(created.workspaceId, true);
+      onAuthenticated(created.workspaceId, true, rememberOnDevice);
     } catch (err) {
       setRegError(
         err instanceof Error
@@ -204,10 +212,10 @@ export const SchoolLoginScreen: React.FC<SchoolLoginScreenProps> = ({
             </div>
             <div>
               <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900">
-                Sistem Pengolahan Nilai PJOK SD
+                Sistem Pengolahan Nilai &amp; Perangkat PJOK SD
               </h1>
               <p className="text-xs sm:text-sm text-slate-600">
-                Ruang data terpisah &amp; aman untuk setiap sekolah · Tanpa login Google
+                Masuk ke ruang sekolah Anda atau daftarkan sekolah baru · Tanpa login Google
               </p>
             </div>
           </div>
@@ -295,26 +303,9 @@ export const SchoolLoginScreen: React.FC<SchoolLoginScreenProps> = ({
                 </div>
               ) : (
                 <div className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg p-3.5 leading-relaxed">
-                  Belum ada riwayat sekolah di perangkat ini. Masuk menggunakan{' '}
-                  <b>Kode Sekolah / NPSN</b> Anda atau daftarkan sekolah baru di formulir
-                  sebelah kanan.
-                </div>
-              )}
-
-              {!hasDefaultInSaved && (
-                <div className="mt-4 pt-3.5 border-t border-slate-200 flex items-center justify-between gap-2">
-                  <div className="text-[11px] text-slate-500">
-                    Pengguna awal SDN Lokojuli?
-                  </div>
-                  <button
-                    type="button"
-                    disabled={isLoggingIn}
-                    onClick={() => handleQuickSavedLogin(DEFAULT_WORKSPACE_ID)}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:text-blue-900 hover:underline cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    <span>Buka Ruang SDN Lokojuli</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
+                  Belum ada riwayat sekolah di perangkat ini. Silakan masuk dengan{' '}
+                  <b>Kode Sekolah / NPSN</b> Anda atau pilih tab{' '}
+                  <b>Daftarkan Sekolah Baru</b> untuk membuat ruang kerja sekolah Anda sendiri.
                 </div>
               )}
             </div>
@@ -322,12 +313,21 @@ export const SchoolLoginScreen: React.FC<SchoolLoginScreenProps> = ({
             <div className="bg-white rounded-xl border border-slate-200 p-4 text-xs text-slate-600 space-y-2">
               <div className="font-bold text-slate-800 flex items-center gap-1.5">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>Mengapa Setiap Sekolah Harus Punya Kode Sendiri?</span>
+                <span>Cara Pakai Multi-Sekolah</span>
               </div>
               <ul className="space-y-1 text-[11px] leading-relaxed list-disc pl-4">
-                <li>Data siswa, nilai TP/STS/SAS, absensi, dan ATP tiap sekolah terpisah penuh.</li>
-                <li>Sekolah baru mulai dengan data kosong bersih tanpa tercampur data sekolah lain.</li>
-                <li>Cukup pakai <b>Kode Sekolah / NPSN</b> (dan PIN opsional) untuk buka di HP &amp; laptop.</li>
+                <li>
+                  <b>Sekolah Baru:</b> Pilih tab <b>Daftarkan Sekolah Baru</b> untuk langsung
+                  mendapat ruang data mandiri (nilai siswa &amp; perangkat pembelajaran terpisah).
+                </li>
+                <li>
+                  <b>Buka di HP / Laptop Lain:</b> Gunakan <b>Kode Sekolah / NPSN</b> (dan PIN
+                  bila diatur) atau buka tautan dari tombol <b>Salin Link HP</b>.
+                </li>
+                <li>
+                  <b>Privasi Terjaga:</b> Pengunjung baru selalu diarahkan ke halaman login ini
+                  terlebih dahulu sehingga data sekolah Anda tidak terbuka ke sekolah lain.
+                </li>
               </ul>
             </div>
           </div>
@@ -447,7 +447,17 @@ export const SchoolLoginScreen: React.FC<SchoolLoginScreenProps> = ({
                   </div>
                 )}
 
-                <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <label className="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={rememberOnDevice}
+                    onChange={(e) => setRememberOnDevice(e.target.checked)}
+                    className="rounded border-slate-300 text-blue-700 focus:ring-blue-700"
+                  />
+                  <span>Tetap masuk di perangkat ini</span>
+                </label>
+
+                <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-t border-slate-100">
                   <button
                     type="button"
                     onClick={() => {
@@ -482,7 +492,8 @@ export const SchoolLoginScreen: React.FC<SchoolLoginScreenProps> = ({
                     Daftarkan Ruang Data Sekolah Baru
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Sekolah Anda langsung mendapatkan ruang kerja kosong yang terpisah sepenuhnya.
+                    Sekolah Anda langsung mendapatkan ruang kerja tersendiri dengan data nilai &amp;
+                    tujuan pembelajaran yang siap dipakai.
                   </p>
                 </div>
 
@@ -594,6 +605,16 @@ export const SchoolLoginScreen: React.FC<SchoolLoginScreenProps> = ({
                     </div>
                   )}
                 </div>
+
+                <label className="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={rememberOnDevice}
+                    onChange={(e) => setRememberOnDevice(e.target.checked)}
+                    className="rounded border-slate-300 text-blue-700 focus:ring-blue-700"
+                  />
+                  <span>Tetap masuk di perangkat ini</span>
+                </label>
 
                 <div className="pt-2 flex items-center justify-end gap-3 border-t border-slate-100">
                   <button
