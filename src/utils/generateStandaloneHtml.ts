@@ -454,6 +454,44 @@ export function generateStandaloneHtmlCode(): string {
       <button class="nav-tab-btn" onclick="switchClass('Kelas 6')">Kelas 6</button>
     </div>
 
+    <!-- Tujuan Pembelajaran Per Kelas -->
+    <div class="card no-print" style="margin-bottom: 20px;">
+      <div class="card-header">
+        <div>
+          <span class="card-title">Tujuan Pembelajaran (TP 1 – TP 4) · <span id="tpClassBadge" style="color: var(--primary);">Kelas 1</span></span>
+          <div style="font-size: 0.75rem; color: var(--slate-600);">Ketik nama Tujuan Pembelajaran sendiri untuk kelas aktif</div>
+        </div>
+        <button type="button" class="btn btn-secondary" onclick="toggleTpEditor()" id="btnToggleTpEditor">Ketik / Edit Nama TP</button>
+      </div>
+      <div class="card-body" style="padding: 14px 20px;">
+        <div id="tpPreviewGrid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px;"></div>
+        <form id="tpEditorForm" onsubmit="saveTpDefinitions(event)" style="display: none;">
+          <div class="grid-2">
+            <div class="form-group">
+              <label>Nama TP 1</label>
+              <input type="text" id="tpInput1" maxlength="300" placeholder="Ketik nama Tujuan Pembelajaran 1..." required>
+            </div>
+            <div class="form-group">
+              <label>Nama TP 2</label>
+              <input type="text" id="tpInput2" maxlength="300" placeholder="Ketik nama Tujuan Pembelajaran 2..." required>
+            </div>
+            <div class="form-group">
+              <label>Nama TP 3</label>
+              <input type="text" id="tpInput3" maxlength="300" placeholder="Ketik nama Tujuan Pembelajaran 3..." required>
+            </div>
+            <div class="form-group">
+              <label>Nama TP 4</label>
+              <input type="text" id="tpInput4" maxlength="300" placeholder="Ketik nama Tujuan Pembelajaran 4..." required>
+            </div>
+          </div>
+          <div style="display: flex; justify-content: flex-end; gap: 8px;">
+            <button type="button" class="btn btn-secondary" onclick="toggleTpEditor(false)">Batal</button>
+            <button type="submit" class="btn btn-primary">Simpan Nama TP</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
     <!-- Main Grid -->
     <div class="grid-layout">
       <!-- Form Input Nilai Guru -->
@@ -492,24 +530,49 @@ export function generateStandaloneHtmlCode(): string {
               <input type="text" id="studentName" placeholder="Masukkan nama siswa..." required>
             </div>
 
+            <div style="display: flex; justify-content: space-between; align-items: center; margin: 10px 0 8px;">
+              <span style="font-size: 0.8rem; font-weight: 700; color: var(--slate-800);">Nilai Tujuan Pembelajaran</span>
+              <button type="button" class="action-btn" onclick="toggleInlineTpNames()" id="btnInlineTpNames">Ketik Nama TP</button>
+            </div>
+
             <div class="grid-2">
               <div class="form-group">
-                <label>Nilai Harian (NH)</label>
-                <input type="number" id="dailyScore" min="0" max="100" step="any" placeholder="0-100" required oninput="updateLiveCalc()">
+                <label title="" id="labelTp1">TP 1</label>
+                <input type="text" id="inlineTpName1" maxlength="300" placeholder="Ketik nama TP 1..." style="display:none; margin-bottom:6px; font-size:0.75rem; padding:6px 8px;">
+                <input type="number" id="tp1Score" min="0" max="100" step="any" placeholder="0-100" required oninput="updateLiveCalc()">
               </div>
               <div class="form-group">
-                <label>Nilai Praktik (NP)</label>
-                <input type="number" id="practicalScore" min="0" max="100" step="any" placeholder="0-100" required oninput="updateLiveCalc()">
+                <label title="" id="labelTp2">TP 2</label>
+                <input type="text" id="inlineTpName2" maxlength="300" placeholder="Ketik nama TP 2..." style="display:none; margin-bottom:6px; font-size:0.75rem; padding:6px 8px;">
+                <input type="number" id="tp2Score" min="0" max="100" step="any" placeholder="0-100" required oninput="updateLiveCalc()">
               </div>
             </div>
 
             <div class="grid-2">
               <div class="form-group">
-                <label>PTS / STS</label>
+                <label title="" id="labelTp3">TP 3</label>
+                <input type="text" id="inlineTpName3" maxlength="300" placeholder="Ketik nama TP 3..." style="display:none; margin-bottom:6px; font-size:0.75rem; padding:6px 8px;">
+                <input type="number" id="tp3Score" min="0" max="100" step="any" placeholder="0-100" required oninput="updateLiveCalc()">
+              </div>
+              <div class="form-group">
+                <label title="" id="labelTp4">TP 4</label>
+                <input type="text" id="inlineTpName4" maxlength="300" placeholder="Ketik nama TP 4..." style="display:none; margin-bottom:6px; font-size:0.75rem; padding:6px 8px;">
+                <input type="number" id="tp4Score" min="0" max="100" step="any" placeholder="0-100" required oninput="updateLiveCalc()">
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label>Nilai Praktik</label>
+              <input type="number" id="practicalScore" min="0" max="100" step="any" placeholder="0-100" required oninput="updateLiveCalc()">
+            </div>
+
+            <div class="grid-2">
+              <div class="form-group">
+                <label>STS</label>
                 <input type="number" id="midtermScore" min="0" max="100" step="any" placeholder="0-100" required oninput="updateLiveCalc()">
               </div>
               <div class="form-group">
-                <label>PAS / SAS</label>
+                <label>SAS</label>
                 <input type="number" id="finalScore" min="0" max="100" step="any" placeholder="0-100" required oninput="updateLiveCalc()">
               </div>
             </div>
@@ -518,7 +581,7 @@ export function generateStandaloneHtmlCode(): string {
             <div class="calc-preview">
               <div>
                 <div class="label">Kalkulasi Otomatis Nilai Rapor</div>
-                <div class="desc">Rumus: (NH + NP + PTS + PAS) ÷ 4</div>
+                <div class="desc">Rumus: (TP1 + TP2 + TP3 + TP4 + Praktik + STS + SAS) ÷ 7</div>
               </div>
               <div style="text-align: right;">
                 <div class="value font-mono" id="liveScorePreview">0.00</div>
@@ -590,10 +653,13 @@ export function generateStandaloneHtmlCode(): string {
                     <th style="text-align: center;">NIS</th>
                     <th>Nama Siswa</th>
                     <th style="text-align: center;">L/P</th>
-                    <th style="text-align: right;">NH</th>
-                    <th style="text-align: right;">NP</th>
-                    <th style="text-align: right;">PTS</th>
-                    <th style="text-align: right;">PAS</th>
+                    <th style="text-align: right;" id="thTp1">TP1</th>
+                    <th style="text-align: right;" id="thTp2">TP2</th>
+                    <th style="text-align: right;" id="thTp3">TP3</th>
+                    <th style="text-align: right;" id="thTp4">TP4</th>
+                    <th style="text-align: right;">Praktik</th>
+                    <th style="text-align: right;">STS</th>
+                    <th style="text-align: right;">SAS</th>
                     <th style="text-align: right; background-color: #e0f2fe; color: #0369a1;">Nilai Rapor</th>
                     <th style="text-align: center;">Predikat</th>
                     <th style="text-align: center;">Status</th>
@@ -727,7 +793,7 @@ export function generateStandaloneHtmlCode(): string {
               <label>Pilih Berkas CSV (.csv)</label>
               <input type="file" id="uploadCsvFile" accept=".csv, .txt" required>
               <div style="font-size: 11px; color: var(--slate-600); margin-top: 4px;">
-                Format baris: NIS, Nama Siswa, L/P, NH, NP, PTS, PAS
+                Format baris: NIS, Nama Siswa, L/P, TP1, TP2, TP3, TP4, Praktik, STS, SAS
               </div>
             </div>
 
@@ -769,51 +835,190 @@ export function generateStandaloneHtmlCode(): string {
     let currentClass = 'Kelas 1';
     const KKTP = 70;
     
+    const defaultTpMap = {
+      'Kelas 1': { tp1: 'Gerak dasar lokomotor', tp2: 'Gerak dasar non-lokomotor', tp3: 'Gerak dasar manipulatif', tp4: 'Senam dasar & hidup sehat' },
+      'Kelas 2': { tp1: 'Variasi gerak lokomotor', tp2: 'Variasi non-lokomotor & seimbang', tp3: 'Variasi gerak manipulatif', tp4: 'Kerja sama & kebersihan diri' },
+      'Kelas 3': { tp1: 'Kombinasi gerak lokomotor', tp2: 'Kombinasi non-lokomotor', tp3: 'Kombinasi manipulatif permainan', tp4: 'Kebugaran ringan & keselamatan' },
+      'Kelas 4': { tp1: 'Variasi permainan bola besar/kecil', tp2: 'Variasi lari, lompat & lempar', tp3: 'Senam lantai & gerak berirama', tp4: 'Kebugaran & kebersihan diri' },
+      'Kelas 5': { tp1: 'Kombinasi permainan invasi/net', tp2: 'Kombinasi teknik dasar atletik', tp3: 'Senam ketangkasan & irama', tp4: 'Pengukuran kebugaran & pola sehat' },
+      'Kelas 6': { tp1: 'Strategi gerak permainan bola', tp2: 'Atletik lanjutan & bela diri dasar', tp3: 'Rangkaian senam lantai & ritmik', tp4: 'Evaluasi kebugaran & keselamatan' }
+    };
+
+    function getTpDef(cls) {
+      try {
+        const raw = localStorage.getItem('lokojuli_pjok_tp_def_' + cls);
+        if (raw) return JSON.parse(raw);
+      } catch(e) {}
+      return defaultTpMap[cls] || defaultTpMap['Kelas 1'];
+    }
+
+    function saveTpDef(cls, def) {
+      localStorage.setItem('lokojuli_pjok_tp_def_' + cls, JSON.stringify(def));
+    }
+
+    let isTpEditing = false;
+    let isInlineTpEditing = false;
+    function renderTpSection() {
+      const def = getTpDef(currentClass);
+      const badge = document.getElementById('tpClassBadge');
+      if (badge) badge.innerText = currentClass;
+
+      const grid = document.getElementById('tpPreviewGrid');
+      if (grid) {
+        grid.innerHTML = [
+          { label: 'TP 1', val: def.tp1 },
+          { label: 'TP 2', val: def.tp2 },
+          { label: 'TP 3', val: def.tp3 },
+          { label: 'TP 4', val: def.tp4 }
+        ].map(function(item) {
+          return '<div onclick="toggleTpEditor(true)" title="Klik untuk mengetik nama ' + item.label + '" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:10px;cursor:pointer;">' +
+            '<div style="font-size:0.75rem;font-weight:700;color:#1d4ed8;margin-bottom:3px;">' + item.label + '</div>' +
+            '<div style="font-size:0.8rem;color:#334155;">' + escapeHtml(item.val) + '</div>' +
+          '</div>';
+        }).join('');
+      }
+
+      const l1 = document.getElementById('labelTp1'); if (l1) { l1.innerText = 'TP 1 · ' + (def.tp1.length > 22 ? def.tp1.slice(0, 22) + '...' : def.tp1); l1.title = def.tp1; }
+      const l2 = document.getElementById('labelTp2'); if (l2) { l2.innerText = 'TP 2 · ' + (def.tp2.length > 22 ? def.tp2.slice(0, 22) + '...' : def.tp2); l2.title = def.tp2; }
+      const l3 = document.getElementById('labelTp3'); if (l3) { l3.innerText = 'TP 3 · ' + (def.tp3.length > 22 ? def.tp3.slice(0, 22) + '...' : def.tp3); l3.title = def.tp3; }
+      const l4 = document.getElementById('labelTp4'); if (l4) { l4.innerText = 'TP 4 · ' + (def.tp4.length > 22 ? def.tp4.slice(0, 22) + '...' : def.tp4); l4.title = def.tp4; }
+
+      [1, 2, 3, 4].forEach(function(n) {
+        const th = document.getElementById('thTp' + n);
+        const val = def['tp' + n] || '';
+        if (th) {
+          th.title = 'TP ' + n + ': ' + val;
+          th.innerHTML = '<div>TP' + n + '</div><div style="font-size:10px;font-weight:400;color:#475569;max-width:75px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escapeHtml(val) + '</div>';
+        }
+      });
+    }
+
+    function toggleInlineTpNames() {
+      const btn = document.getElementById('btnInlineTpNames');
+      if (!isInlineTpEditing) {
+        isInlineTpEditing = true;
+        const def = getTpDef(currentClass);
+        [1, 2, 3, 4].forEach(function(n) {
+          const inp = document.getElementById('inlineTpName' + n);
+          if (inp) {
+            inp.value = def['tp' + n] || '';
+            inp.style.display = 'block';
+          }
+        });
+        if (btn) btn.innerText = 'Simpan Nama TP';
+      } else {
+        const def = {
+          tp1: document.getElementById('inlineTpName1').value.trim() || 'Tujuan Pembelajaran 1',
+          tp2: document.getElementById('inlineTpName2').value.trim() || 'Tujuan Pembelajaran 2',
+          tp3: document.getElementById('inlineTpName3').value.trim() || 'Tujuan Pembelajaran 3',
+          tp4: document.getElementById('inlineTpName4').value.trim() || 'Tujuan Pembelajaran 4'
+        };
+        saveTpDef(currentClass, def);
+        isInlineTpEditing = false;
+        [1, 2, 3, 4].forEach(function(n) {
+          const inp = document.getElementById('inlineTpName' + n);
+          if (inp) inp.style.display = 'none';
+        });
+        if (btn) btn.innerText = 'Ketik Nama TP';
+        renderTpSection();
+        showToast('Nama Tujuan Pembelajaran ' + currentClass + ' berhasil disimpan.');
+      }
+    }
+
+    function toggleTpEditor(forceState) {
+      isTpEditing = typeof forceState === 'boolean' ? forceState : !isTpEditing;
+      const form = document.getElementById('tpEditorForm');
+      const grid = document.getElementById('tpPreviewGrid');
+      const btn = document.getElementById('btnToggleTpEditor');
+      if (isTpEditing) {
+        const def = getTpDef(currentClass);
+        document.getElementById('tpInput1').value = def.tp1 || '';
+        document.getElementById('tpInput2').value = def.tp2 || '';
+        document.getElementById('tpInput3').value = def.tp3 || '';
+        document.getElementById('tpInput4').value = def.tp4 || '';
+        form.style.display = 'block';
+        grid.style.display = 'none';
+        btn.innerText = 'Tutup Editor';
+      } else {
+        form.style.display = 'none';
+        grid.style.display = 'grid';
+        btn.innerText = 'Ketik / Edit Nama TP';
+      }
+    }
+
+    function saveTpDefinitions(e) {
+      e.preventDefault();
+      const def = {
+        tp1: document.getElementById('tpInput1').value.trim() || 'Tujuan Pembelajaran 1',
+        tp2: document.getElementById('tpInput2').value.trim() || 'Tujuan Pembelajaran 2',
+        tp3: document.getElementById('tpInput3').value.trim() || 'Tujuan Pembelajaran 3',
+        tp4: document.getElementById('tpInput4').value.trim() || 'Tujuan Pembelajaran 4'
+      };
+      saveTpDef(currentClass, def);
+      toggleTpEditor(false);
+      renderTpSection();
+      showToast('Tujuan Pembelajaran ' + currentClass + ' berhasil diperbarui.');
+    }
+
     const defaultData = {
       'Kelas 1': [
-        { id: '101', nis: '101', name: 'Aditia Pratama', gender: 'L', nh: 84, np: 86, pts: 80, pas: 85, extra: 'Mandiri' },
-        { id: '102', nis: '102', name: 'Bella Safitri', gender: 'P', nh: 88, np: 90, pts: 85, pas: 89 },
-        { id: '103', nis: '103', name: 'Christian Dapa', gender: 'L', nh: 76, np: 78, pts: 72, pas: 75 },
-        { id: '104', nis: '104', name: 'Delsi Kalumbang', gender: 'P', nh: 90, np: 92, pts: 88, pas: 91 },
-        { id: '105', nis: '105', name: 'Efraim Bili', gender: 'L', nh: 68, np: 70, pts: 65, pas: 68 }
+        { id: '101', nis: '101', name: 'Aditia Pratama', gender: 'L', tp1: 84, tp2: 85, tp3: 82, tp4: 85, np: 86, pts: 80, pas: 85, extra: 'Mandiri' },
+        { id: '102', nis: '102', name: 'Bella Safitri', gender: 'P', tp1: 88, tp2: 87, tp3: 90, tp4: 88, np: 90, pts: 85, pas: 89 },
+        { id: '103', nis: '103', name: 'Christian Dapa', gender: 'L', tp1: 76, tp2: 75, tp3: 78, tp4: 76, np: 78, pts: 72, pas: 75 },
+        { id: '104', nis: '104', name: 'Delsi Kalumbang', gender: 'P', tp1: 90, tp2: 89, tp3: 91, tp4: 90, np: 92, pts: 88, pas: 91 },
+        { id: '105', nis: '105', name: 'Efraim Bili', gender: 'L', tp1: 68, tp2: 67, tp3: 69, tp4: 68, np: 70, pts: 65, pas: 68 }
       ],
       'Kelas 2': [
-        { id: '201', nis: '201', name: 'Farel Ronaldo', gender: 'L', nh: 85, np: 88, pts: 82, pas: 86 },
-        { id: '202', nis: '202', name: 'Grace Natalia', gender: 'P', nh: 92, np: 90, pts: 89, pas: 93 },
-        { id: '203', nis: '203', name: 'Hendrikus Lado', gender: 'L', nh: 78, np: 80, pts: 75, pas: 78 }
+        { id: '201', nis: '201', name: 'Farel Ronaldo', gender: 'L', tp1: 85, tp2: 84, tp3: 86, tp4: 85, np: 88, pts: 82, pas: 86 },
+        { id: '202', nis: '202', name: 'Grace Natalia', gender: 'P', tp1: 92, tp2: 91, tp3: 93, tp4: 92, np: 90, pts: 89, pas: 93 },
+        { id: '203', nis: '203', name: 'Hendrikus Lado', gender: 'L', tp1: 78, tp2: 77, tp3: 79, tp4: 78, np: 80, pts: 75, pas: 78 }
       ],
       'Kelas 3': [
-        { id: '301', nis: '301', name: 'Johan Maramba', gender: 'L', nh: 80, np: 85, pts: 82, pas: 84 },
-        { id: '302', nis: '302', name: 'Kezia Rambu', gender: 'P', nh: 88, np: 89, pts: 86, pas: 90 }
+        { id: '301', nis: '301', name: 'Johan Maramba', gender: 'L', tp1: 80, tp2: 82, tp3: 79, tp4: 81, np: 85, pts: 82, pas: 84 },
+        { id: '302', nis: '302', name: 'Kezia Rambu', gender: 'P', tp1: 88, tp2: 87, tp3: 89, tp4: 88, np: 89, pts: 86, pas: 90 }
       ],
       'Kelas 4': [
-        { id: '401', nis: '401', name: 'Oktovianus Dida', gender: 'L', nh: 82, np: 85, pts: 80, pas: 84 },
-        { id: '402', nis: '402', name: 'Priskila Lodo', gender: 'P', nh: 88, np: 90, pts: 86, pas: 89 }
+        { id: '401', nis: '401', name: 'Oktovianus Dida', gender: 'L', tp1: 82, tp2: 81, tp3: 83, tp4: 82, np: 85, pts: 80, pas: 84 },
+        { id: '402', nis: '402', name: 'Priskila Lodo', gender: 'P', tp1: 88, tp2: 87, tp3: 89, tp4: 88, np: 90, pts: 86, pas: 89 }
       ],
       'Kelas 5': [
-        { id: '501', nis: '501', name: 'Tomi Robinson', gender: 'L', nh: 86, np: 92, pts: 85, pas: 88 },
-        { id: '502', nis: '502', name: 'Ulfa Damayanti', gender: 'P', nh: 90, np: 90, pts: 88, pas: 92 }
+        { id: '501', nis: '501', name: 'Tomi Robinson', gender: 'L', tp1: 86, tp2: 85, tp3: 87, tp4: 86, np: 92, pts: 85, pas: 88 },
+        { id: '502', nis: '502', name: 'Ulfa Damayanti', gender: 'P', tp1: 90, tp2: 89, tp3: 91, tp4: 90, np: 90, pts: 88, pas: 92 }
       ],
       'Kelas 6': [
-        { id: '601', nis: '601', name: 'Aldo Fernandez', gender: 'L', nh: 88, np: 94, pts: 90, pas: 92 },
-        { id: '602', nis: '602', name: 'Bertha Rambu Ana', gender: 'P', nh: 92, np: 95, pts: 91, pas: 94 }
+        { id: '601', nis: '601', name: 'Aldo Fernandez', gender: 'L', tp1: 88, tp2: 87, tp3: 89, tp4: 88, np: 94, pts: 90, pas: 92 },
+        { id: '602', nis: '602', name: 'Bertha Rambu Ana', gender: 'P', tp1: 92, tp2: 91, tp3: 93, tp4: 92, np: 95, pts: 91, pas: 94 }
       ]
     };
+
+    function normalizeRow(s) {
+      const fb = Number(s.nh !== undefined ? s.nh : 75);
+      return {
+        ...s,
+        tp1: s.tp1 !== undefined ? Number(s.tp1) : fb,
+        tp2: s.tp2 !== undefined ? Number(s.tp2) : fb,
+        tp3: s.tp3 !== undefined ? Number(s.tp3) : fb,
+        tp4: s.tp4 !== undefined ? Number(s.tp4) : fb,
+        np: Number(s.np !== undefined ? s.np : 80),
+        pts: Number(s.pts !== undefined ? s.pts : 75),
+        pas: Number(s.pas !== undefined ? s.pas : 80)
+      };
+    }
 
     function getStoredData(cls) {
       const raw = localStorage.getItem('lokojuli_pjok_' + cls);
       if (raw) {
-        try { return JSON.parse(raw); } catch(e) {}
+        try { return JSON.parse(raw).map(normalizeRow); } catch(e) {}
       }
-      return defaultData[cls] || [];
+      return (defaultData[cls] || []).map(normalizeRow);
     }
 
     function saveStoredData(cls, data) {
       localStorage.setItem('lokojuli_pjok_' + cls, JSON.stringify(data));
     }
 
-    function calcRapor(nh, np, pts, pas) {
-      return (Number(nh) + Number(np) + Number(pts) + Number(pas)) / 4;
+    function calcRapor(tp1, tp2, tp3, tp4, np, pts, pas) {
+      return (Number(tp1) + Number(tp2) + Number(tp3) + Number(tp4) + Number(np) + Number(pts) + Number(pas)) / 7;
     }
 
     function getPredicate(score) {
@@ -867,12 +1072,15 @@ export function generateStandaloneHtmlCode(): string {
     }
 
     function updateLiveCalc() {
-      const nh = parseFloat(document.getElementById('dailyScore').value) || 0;
+      const tp1 = parseFloat(document.getElementById('tp1Score').value) || 0;
+      const tp2 = parseFloat(document.getElementById('tp2Score').value) || 0;
+      const tp3 = parseFloat(document.getElementById('tp3Score').value) || 0;
+      const tp4 = parseFloat(document.getElementById('tp4Score').value) || 0;
       const np = parseFloat(document.getElementById('practicalScore').value) || 0;
       const pts = parseFloat(document.getElementById('midtermScore').value) || 0;
       const pas = parseFloat(document.getElementById('finalScore').value) || 0;
 
-      const rapor = calcRapor(nh, np, pts, pas);
+      const rapor = calcRapor(tp1, tp2, tp3, tp4, np, pts, pas);
       const pred = getPredicate(rapor);
       document.getElementById('liveScorePreview').innerText = rapor.toFixed(2);
       document.getElementById('livePredPreview').innerText = 'Predikat: ' + pred + ' (' + (rapor >= KKTP ? 'Tuntas' : 'Remedial') + ')';
@@ -885,6 +1093,8 @@ export function generateStandaloneHtmlCode(): string {
       });
       document.getElementById('activeClassLabel').innerText = cls;
       document.getElementById('tableTitle').innerText = 'Rekapitulasi Nilai PJOK - ' + cls;
+      toggleTpEditor(false);
+      renderTpSection();
       cancelEdit();
       renderTable();
     }
@@ -898,7 +1108,7 @@ export function generateStandaloneHtmlCode(): string {
         data.forEach(std => {
           const opt = document.createElement('option');
           opt.value = std.id;
-          const nr = calcRapor(std.nh, std.np, std.pts, std.pas);
+          const nr = calcRapor(std.tp1, std.tp2, std.tp3, std.tp4, std.np, std.pts, std.pas);
           opt.text = (std.nis ? '[' + std.nis + '] ' : '') + std.name + ' (Rapor: ' + nr.toFixed(2) + ')';
           quickSelect.appendChild(opt);
         });
@@ -918,10 +1128,10 @@ export function generateStandaloneHtmlCode(): string {
       let passCount = 0;
 
       if (filtered.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="12" style="text-align:center; padding: 24px; color: #94a3b8;">Belum ada data siswa untuk ' + currentClass + '</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="15" style="text-align:center; padding: 24px; color: #94a3b8;">Belum ada data siswa untuk ' + currentClass + '</td></tr>';
       } else {
         filtered.forEach((s, idx) => {
-          const rapor = calcRapor(s.nh, s.np, s.pts, s.pas);
+          const rapor = calcRapor(s.tp1, s.tp2, s.tp3, s.tp4, s.np, s.pts, s.pas);
           const pred = getPredicate(rapor);
           const isPass = rapor >= KKTP;
 
@@ -940,7 +1150,10 @@ export function generateStandaloneHtmlCode(): string {
               \${s.extra ? '<div style="font-size: 10px; color: #16a34a; font-weight: normal;">' + escapeHtml(s.extra) + '</div>' : ''}
             </td>
             <td style="text-align: center;">\${escapeHtml(s.gender || 'L')}</td>
-            <td style="text-align: right;" class="font-mono">\${s.nh}</td>
+            <td style="text-align: right;" class="font-mono">\${s.tp1}</td>
+            <td style="text-align: right;" class="font-mono">\${s.tp2}</td>
+            <td style="text-align: right;" class="font-mono">\${s.tp3}</td>
+            <td style="text-align: right;" class="font-mono">\${s.tp4}</td>
             <td style="text-align: right;" class="font-mono">\${s.np}</td>
             <td style="text-align: right;" class="font-mono">\${s.pts}</td>
             <td style="text-align: right;" class="font-mono">\${s.pas}</td>
@@ -998,7 +1211,10 @@ export function generateStandaloneHtmlCode(): string {
       const nis = document.getElementById('studentNis').value.trim();
       const name = document.getElementById('studentName').value.trim();
       const gender = document.getElementById('studentGender').value;
-      const nh = parseFloat(document.getElementById('dailyScore').value) || 0;
+      const tp1 = parseFloat(document.getElementById('tp1Score').value) || 0;
+      const tp2 = parseFloat(document.getElementById('tp2Score').value) || 0;
+      const tp3 = parseFloat(document.getElementById('tp3Score').value) || 0;
+      const tp4 = parseFloat(document.getElementById('tp4Score').value) || 0;
       const np = parseFloat(document.getElementById('practicalScore').value) || 0;
       const pts = parseFloat(document.getElementById('midtermScore').value) || 0;
       const pas = parseFloat(document.getElementById('finalScore').value) || 0;
@@ -1009,11 +1225,11 @@ export function generateStandaloneHtmlCode(): string {
       const targetId = id || (existingByName ? existingByName.id : '');
 
       if (targetId) {
-        list = list.map(item => item.id === targetId ? { ...item, nis: nis || item.nis, name, gender, nh, np, pts, pas } : item);
+        list = list.map(item => item.id === targetId ? { ...item, nis: nis || item.nis, name, gender, tp1, tp2, tp3, tp4, np, pts, pas } : item);
       } else {
         const newStudent = {
           id: 'std_' + Date.now(),
-          nis, name, gender, nh, np, pts, pas
+          nis, name, gender, tp1, tp2, tp3, tp4, np, pts, pas
         };
         list.push(newStudent);
       }
@@ -1035,7 +1251,10 @@ export function generateStandaloneHtmlCode(): string {
       document.getElementById('studentNis').value = student.nis;
       document.getElementById('studentName').value = student.name;
       document.getElementById('studentGender').value = student.gender || 'L';
-      document.getElementById('dailyScore').value = student.nh;
+      document.getElementById('tp1Score').value = student.tp1;
+      document.getElementById('tp2Score').value = student.tp2;
+      document.getElementById('tp3Score').value = student.tp3;
+      document.getElementById('tp4Score').value = student.tp4;
       document.getElementById('practicalScore').value = student.np;
       document.getElementById('midtermScore').value = student.pts;
       document.getElementById('finalScore').value = student.pas;
@@ -1122,7 +1341,7 @@ export function generateStandaloneHtmlCode(): string {
       const wasUpdated = upsertByName(list, {
         id: 'std_self_' + Date.now(),
         nis, name, gender,
-        nh: 78, np: 82, pts: 78, pas: 82,
+        tp1: 78, tp2: 78, tp3: 78, tp4: 78, np: 82, pts: 78, pas: 82,
         extra: extraText
       }, extraText);
       saveStoredData(targetClass, list);
@@ -1150,7 +1369,7 @@ export function generateStandaloneHtmlCode(): string {
         upsertByName(list, {
           id: 'std_batch_' + Date.now() + '_' + idx,
           nis, name, gender,
-          nh: 75, np: 80, pts: 75, pas: 80,
+          tp1: 75, tp2: 75, tp3: 75, tp4: 75, np: 80, pts: 75, pas: 80,
           extra: 'Mandiri (Kolektif)'
         }, 'Mandiri (Kolektif)');
       });
@@ -1185,15 +1404,31 @@ export function generateStandaloneHtmlCode(): string {
             const name = parts[1];
             let gender = 'L';
             if (parts[2] && parts[2].toUpperCase().startsWith('P')) gender = 'P';
-            const nh = parseFloat(parts[3]) || 75;
-            const np = parseFloat(parts[4]) || 80;
-            const pts = parseFloat(parts[5]) || 75;
-            const pas = parseFloat(parts[6]) || 80;
-            parsed.push({
-              id: 'std_up_' + Date.now() + '_' + i,
-              nis, name, gender, nh, np, pts, pas,
-              extra: 'Diimpor dari berkas'
-            });
+            if (parts.length >= 10) {
+              parsed.push({
+                id: 'std_up_' + Date.now() + '_' + i,
+                nis, name, gender,
+                tp1: parseFloat(parts[3]) || 75,
+                tp2: parseFloat(parts[4]) || 75,
+                tp3: parseFloat(parts[5]) || 75,
+                tp4: parseFloat(parts[6]) || 75,
+                np: parseFloat(parts[7]) || 80,
+                pts: parseFloat(parts[8]) || 75,
+                pas: parseFloat(parts[9]) || 80,
+                extra: 'Diimpor dari berkas'
+              });
+            } else {
+              const fb = parseFloat(parts[3]) || 75;
+              parsed.push({
+                id: 'std_up_' + Date.now() + '_' + i,
+                nis, name, gender,
+                tp1: fb, tp2: fb, tp3: fb, tp4: fb,
+                np: parseFloat(parts[4]) || 80,
+                pts: parseFloat(parts[5]) || 75,
+                pas: parseFloat(parts[6]) || 80,
+                extra: 'Diimpor dari berkas'
+              });
+            }
           }
         }
 
@@ -1227,7 +1462,7 @@ export function generateStandaloneHtmlCode(): string {
 
       let rowsHtml = '';
       list.forEach((s, idx) => {
-        const nr = calcRapor(s.nh, s.np, s.pts, s.pas);
+        const nr = calcRapor(s.tp1, s.tp2, s.tp3, s.tp4, s.np, s.pts, s.pas);
         const pred = getPredicate(nr);
         const stat = nr >= KKTP ? 'Tuntas' : 'Remedial';
 
@@ -1236,7 +1471,10 @@ export function generateStandaloneHtmlCode(): string {
           '<td style="border: 1px solid #94a3b8; text-align: center; mso-number-format:\\'\\\\@\\';">' + escapeHtml(s.nis || '-') + '</td>' +
           '<td style="border: 1px solid #94a3b8;">' + escapeHtml(s.name) + '</td>' +
           '<td style="border: 1px solid #94a3b8; text-align: center;">' + (s.gender || 'L') + '</td>' +
-          '<td style="border: 1px solid #94a3b8; text-align: right;">' + s.nh + '</td>' +
+          '<td style="border: 1px solid #94a3b8; text-align: right;">' + s.tp1 + '</td>' +
+          '<td style="border: 1px solid #94a3b8; text-align: right;">' + s.tp2 + '</td>' +
+          '<td style="border: 1px solid #94a3b8; text-align: right;">' + s.tp3 + '</td>' +
+          '<td style="border: 1px solid #94a3b8; text-align: right;">' + s.tp4 + '</td>' +
           '<td style="border: 1px solid #94a3b8; text-align: right;">' + s.np + '</td>' +
           '<td style="border: 1px solid #94a3b8; text-align: right;">' + s.pts + '</td>' +
           '<td style="border: 1px solid #94a3b8; text-align: right;">' + s.pas + '</td>' +
@@ -1252,11 +1490,11 @@ export function generateStandaloneHtmlCode(): string {
         '<style>th { background-color: #1e40af; color: white; border: 1px solid #1e3a8a; padding: 6px; }</style>' +
         '</head><body>' +
         '<table>' +
-        '<tr><td colspan="11" style="font-size: 16pt; font-weight: bold; text-align: center;">UPTD SD NEGERI LOKOJULI</td></tr>' +
-        '<tr><td colspan="11" style="font-size: 12pt; text-align: center;">DAFTAR NILAI PJOK - ' + currentClass.toUpperCase() + '</td></tr>' +
-        '<tr><td colspan="11"></td></tr>' +
+        '<tr><td colspan="14" style="font-size: 16pt; font-weight: bold; text-align: center;">UPTD SD NEGERI LOKOJULI</td></tr>' +
+        '<tr><td colspan="14" style="font-size: 12pt; text-align: center;">DAFTAR NILAI PJOK - ' + currentClass.toUpperCase() + '</td></tr>' +
+        '<tr><td colspan="14"></td></tr>' +
         '<tr>' +
-          '<th>No</th><th>NIS</th><th>Nama Siswa</th><th>L/P</th><th>Nilai Harian (NH)</th><th>Nilai Praktik (NP)</th><th>PTS</th><th>PAS</th><th style="background-color: #0284c7;">Nilai Rapor</th><th>Predikat</th><th>Status</th>' +
+          '<th>No</th><th>NIS</th><th>Nama Siswa</th><th>L/P</th><th>TP1</th><th>TP2</th><th>TP3</th><th>TP4</th><th>Nilai Praktik</th><th>STS</th><th>SAS</th><th style="background-color: #0284c7;">Nilai Rapor</th><th>Predikat</th><th>Status</th>' +
         '</tr>' +
         rowsHtml +
         '</table></body></html>';
@@ -1298,6 +1536,7 @@ export function generateStandaloneHtmlCode(): string {
           saveStoredData(c, defaultData[c] || []);
         }
       }
+      renderTpSection();
       renderTable();
     };
   </script>

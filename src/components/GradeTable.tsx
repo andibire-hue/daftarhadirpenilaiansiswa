@@ -12,11 +12,19 @@ import {
   Zap,
   Printer,
 } from 'lucide-react';
-import { StudentGrade, ClassGrade, SchoolInfo } from '../types';
-import { getPredicateDescription } from '../utils/gradeCalculations';
+import { StudentGrade, ClassGrade, SchoolInfo, ClassTpDefinition } from '../types';
+import {
+  getPredicateDescription,
+  getStudentTpScores,
+  getTpListFromDefinition,
+} from '../utils/gradeCalculations';
 
 export type GradeScoreField =
-  | 'dailyScore'
+  | 'tpScore'
+  | 'tp1Score'
+  | 'tp2Score'
+  | 'tp3Score'
+  | 'tp4Score'
   | 'practicalScore'
   | 'midtermScore'
   | 'finalScore';
@@ -25,12 +33,14 @@ interface GradeTableProps {
   currentClass: ClassGrade;
   students: StudentGrade[];
   schoolInfo: SchoolInfo;
+  tpDefinition: ClassTpDefinition;
   onEditStudent: (student: StudentGrade) => void;
   onDeleteStudent: (id: string, name: string) => void;
   onQuickUpdateGrade?: (
     studentId: string,
     field: GradeScoreField,
-    value: number
+    value: number,
+    tpIndex?: number
   ) => void;
   onExportExcel: () => void;
   onExportCsv: () => void;
@@ -100,7 +110,7 @@ const InlineScoreInput: React.FC<InlineScoreInputProps> = ({
       }}
       onChange={handleChange}
       onBlur={handleBlur}
-      className="w-14 px-1.5 py-1 text-right text-xs font-mono font-semibold rounded border border-blue-300 bg-white text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
+      className="w-12 px-1 py-1 text-right text-xs font-mono font-semibold rounded border border-blue-300 bg-white text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
     />
   );
 };
@@ -111,6 +121,7 @@ export const GradeTable: React.FC<GradeTableProps> = ({
   currentClass,
   students,
   schoolInfo,
+  tpDefinition,
   onEditStudent,
   onDeleteStudent,
   onQuickUpdateGrade,
@@ -150,12 +161,24 @@ export const GradeTable: React.FC<GradeTableProps> = ({
     return 0; // Default index
   });
 
+  const tpList = getTpListFromDefinition(tpDefinition);
+  const tpCount = tpList.length;
+
   // Column Averages
   const totalCount = sortedStudents.length;
-  const avgNH = totalCount > 0 ? (sortedStudents.reduce((a, b) => a + b.dailyScore, 0) / totalCount).toFixed(1) : '0.0';
+  const avgTPs = tpList.map((_, idx) =>
+    totalCount > 0
+      ? (
+          sortedStudents.reduce(
+            (acc, s) => acc + (getStudentTpScores(s, tpCount)[idx] ?? 0),
+            0
+          ) / totalCount
+        ).toFixed(1)
+      : '0.0'
+  );
   const avgNP = totalCount > 0 ? (sortedStudents.reduce((a, b) => a + b.practicalScore, 0) / totalCount).toFixed(1) : '0.0';
-  const avgPTS = totalCount > 0 ? (sortedStudents.reduce((a, b) => a + b.midtermScore, 0) / totalCount).toFixed(1) : '0.0';
-  const avgPAS = totalCount > 0 ? (sortedStudents.reduce((a, b) => a + b.finalScore, 0) / totalCount).toFixed(1) : '0.0';
+  const avgSTS = totalCount > 0 ? (sortedStudents.reduce((a, b) => a + b.midtermScore, 0) / totalCount).toFixed(1) : '0.0';
+  const avgSAS = totalCount > 0 ? (sortedStudents.reduce((a, b) => a + b.finalScore, 0) / totalCount).toFixed(1) : '0.0';
   const avgNA = totalCount > 0 ? (sortedStudents.reduce((a, b) => a + b.finalReportScore, 0) / totalCount).toFixed(2) : '0.00';
 
   return (
@@ -168,7 +191,7 @@ export const GradeTable: React.FC<GradeTableProps> = ({
             <span className="text-blue-700">· {currentClass}</span>
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Daftar nilai peserta didik {schoolInfo.schoolName}
+            Komponen Nilai: {tpList.map((_, i) => `TP${i + 1}`).join(', ')}, Praktik, STS, SAS · {schoolInfo.schoolName}
           </p>
         </div>
 
@@ -183,7 +206,7 @@ export const GradeTable: React.FC<GradeTableProps> = ({
                   ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
                   : 'bg-blue-50 hover:bg-blue-100 text-blue-700 border-blue-200'
               }`}
-              title="Ubah nilai NH, NP, PTS, PAS langsung di dalam tabel"
+              title="Ubah nilai TP1, TP2, TP3, TP4, Praktik, STS, SAS langsung di dalam tabel"
             >
               <Zap className="w-3.5 h-3.5" />
               <span>{isInlineEdit ? 'Selesai Input Langsung' : 'Input Nilai Langsung'}</span>
@@ -195,10 +218,10 @@ export const GradeTable: React.FC<GradeTableProps> = ({
               type="button"
               onClick={onOpenUploadModal}
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 transition-colors cursor-pointer"
-              title="Upload berkas Excel (.xlsx) atau CSV untuk kelas ini"
+              title="Unduh template Excel (.xlsx) atau import nilai dari Excel ke aplikasi"
             >
               <UploadCloud className="w-3.5 h-3.5 text-indigo-600" />
-              <span>Upload File</span>
+              <span>Template / Import Excel</span>
             </button>
           )}
 
@@ -218,10 +241,10 @@ export const GradeTable: React.FC<GradeTableProps> = ({
             type="button"
             onClick={onExportExcel}
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-colors cursor-pointer"
-            title="Download file Excel (.xls) siap kirim ke Wali Kelas"
+            title="Download file Excel (.xlsx) dengan rumus otomatis & siap diedit ulang"
           >
             <FileSpreadsheet className="w-4 h-4 text-emerald-100" />
-            <span>Export ke Excel</span>
+            <span>Export Excel (.xlsx)</span>
           </button>
 
           <button
@@ -304,27 +327,49 @@ export const GradeTable: React.FC<GradeTableProps> = ({
         <table className="w-full text-left text-xs border-collapse">
           <thead>
             <tr className="bg-slate-100/80 text-slate-700 border-b border-slate-200">
-              <th className="py-3 px-3 text-center w-12 font-bold">No</th>
-              <th className="py-3 px-3 text-center w-20 font-bold">NIS</th>
-              <th className="py-3 px-3 font-bold min-w-[160px]">Nama Siswa</th>
-              <th className="py-3 px-2 text-center w-12 font-bold">L/P</th>
-              <th className="py-3 px-3 text-right font-bold" title="Nilai Harian / Sumatif Harian">NH</th>
-              <th className="py-3 px-3 text-right font-bold" title="Nilai Praktik / Keterampilan">NP</th>
-              <th className="py-3 px-3 text-right font-bold" title="Nilai Penilaian Tengah Semester">PTS</th>
-              <th className="py-3 px-3 text-right font-bold" title="Nilai Penilaian Akhir Semester">PAS</th>
-              <th className="py-3 px-3 text-right font-extrabold bg-blue-50/80 text-blue-900 border-x border-blue-200/50" title="Nilai Akhir Rapor: Rata-rata dari NH, NP, PTS, PAS">
-                Nilai Rapor
+              <th className="py-3 px-2.5 text-center w-10 font-bold">No</th>
+              <th className="py-3 px-2.5 text-center w-16 font-bold">NIS</th>
+              <th className="py-3 px-2.5 font-bold min-w-[140px]">Nama Siswa</th>
+              <th className="py-3 px-2 text-center w-10 font-bold">L/P</th>
+              {tpList.map((tpName, idx) => (
+                <th
+                  key={idx}
+                  className="py-2.5 px-2 text-right font-bold bg-indigo-50/70 text-indigo-900 cursor-help max-w-[82px]"
+                  title={`TP ${idx + 1}: ${tpName}`}
+                >
+                  <div className="underline decoration-dotted decoration-indigo-400">
+                    TP{idx + 1}
+                  </div>
+                  <div className="text-[9px] font-normal text-indigo-700/80 truncate">
+                    {tpName}
+                  </div>
+                </th>
+              ))}
+              <th className="py-3 px-2 text-right font-bold" title="Nilai Praktik / Keterampilan">
+                Praktik
               </th>
-              <th className="py-3 px-3 text-center font-bold">Predikat</th>
-              <th className="py-3 px-3 text-center font-bold">Status</th>
-              <th className="py-3 px-3 text-center font-bold w-24 no-print">Aksi</th>
+              <th className="py-3 px-2 text-right font-bold" title="Sumatif Tengah Semester">
+                STS
+              </th>
+              <th className="py-3 px-2 text-right font-bold" title="Sumatif Akhir Semester">
+                SAS
+              </th>
+              <th
+                className="py-3 px-2.5 text-right font-extrabold bg-blue-50/80 text-blue-900 border-x border-blue-200/50"
+                title={`Nilai Akhir Rapor: Rata-rata dari ${tpList.map((_, i) => `TP${i + 1}`).join(', ')}, Nilai Praktik, STS, SAS`}
+              >
+                Rapor
+              </th>
+              <th className="py-3 px-2 text-center font-bold">Predikat</th>
+              <th className="py-3 px-2 text-center font-bold">Status</th>
+              <th className="py-3 px-2 text-center font-bold w-20 no-print">Aksi</th>
             </tr>
           </thead>
 
           <tbody className="divide-y divide-slate-100">
             {sortedStudents.length === 0 ? (
               <tr>
-                <td colSpan={12} className="py-12 text-center text-slate-400">
+                <td colSpan={4 + tpCount + 7} className="py-12 text-center text-slate-400">
                   <div className="max-w-xs mx-auto space-y-2">
                     <p className="font-semibold text-slate-600">
                       {searchQuery ? 'Tidak ada siswa yang cocok dengan pencarian' : 'Belum ada data nilai di kelas ini'}
@@ -346,13 +391,13 @@ export const GradeTable: React.FC<GradeTableProps> = ({
                     key={student.id}
                     className="hover:bg-slate-50/80 transition-colors group"
                   >
-                    <td className="py-2.5 px-3 text-center text-slate-500 font-mono">
+                    <td className="py-2.5 px-2.5 text-center text-slate-500 font-mono">
                       {idx + 1}
                     </td>
-                    <td className="py-2.5 px-3 text-center font-mono text-slate-600">
+                    <td className="py-2.5 px-2.5 text-center font-mono text-slate-600">
                       {student.nis || '-'}
                     </td>
-                    <td className="py-2.5 px-3 font-semibold text-slate-900">
+                    <td className="py-2.5 px-2.5 font-semibold text-slate-900">
                       <div>{student.name}</div>
                       {(student.heightCm || student.weightKg || student.favoriteSport || student.isSelfRegistered) && (
                         <div className="text-[10px] text-slate-400 font-normal flex items-center gap-1.5 mt-0.5">
@@ -383,24 +428,29 @@ export const GradeTable: React.FC<GradeTableProps> = ({
                     <td className="py-2.5 px-2 text-center text-slate-500">
                       {student.gender}
                     </td>
-                    <td className="py-2.5 px-3 text-right font-mono text-slate-700">
-                      {isInlineEdit && onQuickUpdateGrade ? (
-                        <InlineScoreInput
-                          value={student.dailyScore}
-                          label={`NH ${student.name}`}
-                          onChangeScore={(val) =>
-                            onQuickUpdateGrade(student.id, 'dailyScore', val)
-                          }
-                        />
-                      ) : (
-                        student.dailyScore
-                      )}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono text-slate-700">
+                    {getStudentTpScores(student, tpCount).map((scoreVal, tpIdx) => (
+                      <td
+                        key={tpIdx}
+                        className="py-2.5 px-2 text-right font-mono text-indigo-900 bg-indigo-50/20"
+                      >
+                        {isInlineEdit && onQuickUpdateGrade ? (
+                          <InlineScoreInput
+                            value={scoreVal}
+                            label={`TP${tpIdx + 1} ${student.name}`}
+                            onChangeScore={(val) =>
+                              onQuickUpdateGrade(student.id, 'tpScore', val, tpIdx)
+                            }
+                          />
+                        ) : (
+                          scoreVal
+                        )}
+                      </td>
+                    ))}
+                    <td className="py-2.5 px-2 text-right font-mono text-slate-700">
                       {isInlineEdit && onQuickUpdateGrade ? (
                         <InlineScoreInput
                           value={student.practicalScore}
-                          label={`NP ${student.name}`}
+                          label={`Praktik ${student.name}`}
                           onChangeScore={(val) =>
                             onQuickUpdateGrade(student.id, 'practicalScore', val)
                           }
@@ -409,11 +459,11 @@ export const GradeTable: React.FC<GradeTableProps> = ({
                         student.practicalScore
                       )}
                     </td>
-                    <td className="py-2.5 px-3 text-right font-mono text-slate-700">
+                    <td className="py-2.5 px-2 text-right font-mono text-slate-700">
                       {isInlineEdit && onQuickUpdateGrade ? (
                         <InlineScoreInput
                           value={student.midtermScore}
-                          label={`PTS ${student.name}`}
+                          label={`STS ${student.name}`}
                           onChangeScore={(val) =>
                             onQuickUpdateGrade(student.id, 'midtermScore', val)
                           }
@@ -422,11 +472,11 @@ export const GradeTable: React.FC<GradeTableProps> = ({
                         student.midtermScore
                       )}
                     </td>
-                    <td className="py-2.5 px-3 text-right font-mono text-slate-700">
+                    <td className="py-2.5 px-2 text-right font-mono text-slate-700">
                       {isInlineEdit && onQuickUpdateGrade ? (
                         <InlineScoreInput
                           value={student.finalScore}
-                          label={`PAS ${student.name}`}
+                          label={`SAS ${student.name}`}
                           onChangeScore={(val) =>
                             onQuickUpdateGrade(student.id, 'finalScore', val)
                           }
@@ -437,17 +487,17 @@ export const GradeTable: React.FC<GradeTableProps> = ({
                     </td>
 
                     {/* Nilai Rapor Otomatis */}
-                    <td className="py-2.5 px-3 text-right font-mono font-extrabold text-blue-900 bg-blue-50/50 border-x border-blue-100">
+                    <td className="py-2.5 px-2.5 text-right font-mono font-extrabold text-blue-900 bg-blue-50/50 border-x border-blue-100">
                       {student.finalReportScore.toFixed(2)}
                     </td>
 
-                    <td className="py-2.5 px-3 text-center">
+                    <td className="py-2.5 px-2 text-center">
                       <span className="font-bold font-mono text-slate-800" title={getPredicateDescription(student.predicate)}>
                         {student.predicate}
                       </span>
                     </td>
 
-                    <td className="py-2.5 px-3 text-center">
+                    <td className="py-2.5 px-2 text-center">
                       <span
                         className={`inline-block px-2 py-0.5 rounded text-[11px] font-semibold ${
                           isPassed
@@ -459,7 +509,7 @@ export const GradeTable: React.FC<GradeTableProps> = ({
                       </span>
                     </td>
 
-                    <td className="py-2.5 px-3 text-center no-print">
+                    <td className="py-2.5 px-2 text-center no-print">
                       <div className="flex items-center justify-center gap-1">
                         <button
                           type="button"
@@ -489,17 +539,21 @@ export const GradeTable: React.FC<GradeTableProps> = ({
           {sortedStudents.length > 0 && (
             <tfoot>
               <tr className="bg-slate-100 font-semibold text-slate-800 border-t-2 border-slate-300">
-                <td colSpan={4} className="py-2.5 px-3 text-center font-bold text-slate-700">
+                <td colSpan={4} className="py-2.5 px-2.5 text-center font-bold text-slate-700">
                   RATA-RATA KELAS
                 </td>
-                <td className="py-2.5 px-3 text-right font-mono text-slate-800">{avgNH}</td>
-                <td className="py-2.5 px-3 text-right font-mono text-slate-800">{avgNP}</td>
-                <td className="py-2.5 px-3 text-right font-mono text-slate-800">{avgPTS}</td>
-                <td className="py-2.5 px-3 text-right font-mono text-slate-800">{avgPAS}</td>
-                <td className="py-2.5 px-3 text-right font-mono font-extrabold text-blue-900 bg-blue-100 border-x border-blue-200">
+                {avgTPs.map((avgVal, idx) => (
+                  <td key={idx} className="py-2.5 px-2 text-right font-mono text-indigo-900">
+                    {avgVal}
+                  </td>
+                ))}
+                <td className="py-2.5 px-2 text-right font-mono text-slate-800">{avgNP}</td>
+                <td className="py-2.5 px-2 text-right font-mono text-slate-800">{avgSTS}</td>
+                <td className="py-2.5 px-2 text-right font-mono text-slate-800">{avgSAS}</td>
+                <td className="py-2.5 px-2.5 text-right font-mono font-extrabold text-blue-900 bg-blue-100 border-x border-blue-200">
                   {avgNA}
                 </td>
-                <td colSpan={3} className="py-2.5 px-3 text-center text-xs text-slate-500 font-normal">
+                <td colSpan={3} className="py-2.5 px-2.5 text-center text-xs text-slate-500 font-normal">
                   KKTP: <b className="text-slate-700">{schoolInfo.kktp}</b>
                 </td>
               </tr>

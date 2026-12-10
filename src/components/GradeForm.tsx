@@ -1,10 +1,29 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { UserPlus, Check, X, Calculator, UserCheck, RefreshCw } from 'lucide-react';
-import { StudentGrade, ClassGrade } from '../types';
 import {
-  calculateFinalScore,
+  UserPlus,
+  Check,
+  X,
+  Calculator,
+  UserCheck,
+  RefreshCw,
+  Edit3,
+  Plus,
+  Trash2,
+} from 'lucide-react';
+import {
+  AtpRow,
+  StudentGrade,
+  ClassGrade,
+  ClassTpDefinition,
+} from '../types';
+import {
+  calculateFinalScoreFromList,
   calculatePredicate,
   calculateStatus,
+  calculateTpAverageFromList,
+  getStudentTpScores,
+  getTpListFromDefinition,
+  MAX_TP_COUNT,
 } from '../utils/gradeCalculations';
 
 interface GradeFormProps {
@@ -12,6 +31,9 @@ interface GradeFormProps {
   students: StudentGrade[];
   editingStudent: StudentGrade | null;
   kktp: number;
+  tpDefinition: ClassTpDefinition;
+  atpRows?: AtpRow[];
+  onUpdateTpDefinition?: (updated: ClassTpDefinition) => void;
   onSaveStudent: (
     student: Omit<StudentGrade, 'id' | 'updatedAt'>,
     editId?: string
@@ -25,24 +47,41 @@ export const GradeForm: React.FC<GradeFormProps> = ({
   students,
   editingStudent,
   kktp,
+  tpDefinition,
+  atpRows = [],
+  onUpdateTpDefinition,
   onSaveStudent,
   onSelectExistingStudent,
   onCancelEdit,
 }) => {
+  const tpList = getTpListFromDefinition(tpDefinition);
+
   const [nis, setNis] = useState('');
   const [name, setName] = useState('');
   const [gender, setGender] = useState<'L' | 'P'>('L');
-  const [dailyScore, setDailyScore] = useState<string>('');
+  const [tpScoresStr, setTpScoresStr] = useState<string[]>(() =>
+    tpList.map(() => '')
+  );
   const [practicalScore, setPracticalScore] = useState<string>('');
   const [midtermScore, setMidtermScore] = useState<string>('');
   const [finalScore, setFinalScore] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [isEditingTpNames, setIsEditingTpNames] = useState(false);
+  const [tpNameDraftList, setTpNameDraftList] = useState<string[]>(tpList);
 
-  const resetForm = () => {
+  useEffect(() => {
+    const nextTpList = getTpListFromDefinition(tpDefinition);
+    setTpNameDraftList(nextTpList);
+    setTpScoresStr((prev) =>
+      nextTpList.map((_, idx) => (idx < prev.length ? prev[idx] : ''))
+    );
+  }, [currentClass, tpDefinition]);
+
+  const resetForm = (len: number = tpList.length) => {
     setNis('');
     setName('');
     setGender('L');
-    setDailyScore('');
+    setTpScoresStr(Array.from({ length: len }, () => ''));
     setPracticalScore('');
     setMidtermScore('');
     setFinalScore('');
@@ -51,24 +90,26 @@ export const GradeForm: React.FC<GradeFormProps> = ({
 
   // Populate form when editingStudent changes
   useEffect(() => {
+    const targetLen = getTpListFromDefinition(tpDefinition).length;
     if (editingStudent) {
       setNis(editingStudent.nis || '');
       setName(editingStudent.name);
       setGender(editingStudent.gender);
-      setDailyScore(String(editingStudent.dailyScore));
+      const scores = getStudentTpScores(editingStudent, targetLen);
+      setTpScoresStr(scores.map((s) => String(s)));
       setPracticalScore(String(editingStudent.practicalScore));
       setMidtermScore(String(editingStudent.midtermScore));
       setFinalScore(String(editingStudent.finalScore));
       setErrorMsg(null);
     } else {
-      resetForm();
+      resetForm(targetLen);
     }
   }, [editingStudent]);
 
   // Reset form cleanly when active class changes
   useEffect(() => {
     if (!editingStudent) {
-      resetForm();
+      resetForm(getTpListFromDefinition(tpDefinition).length);
     }
   }, [currentClass]);
 
@@ -85,17 +126,26 @@ export const GradeForm: React.FC<GradeFormProps> = ({
   }, [name, students, editingStudent]);
 
   // Live calculation of Nilai Akhir / Rapor
-  const nhNum = Math.min(100, Math.max(0, parseFloat(dailyScore) || 0));
+  const parsedTpNums = tpList.map((_, idx) =>
+    Math.min(100, Math.max(0, parseFloat(tpScoresStr[idx] ?? '') || 0))
+  );
   const npNum = Math.min(100, Math.max(0, parseFloat(practicalScore) || 0));
-  const ptsNum = Math.min(100, Math.max(0, parseFloat(midtermScore) || 0));
-  const pasNum = Math.min(100, Math.max(0, parseFloat(finalScore) || 0));
+  const stsNum = Math.min(100, Math.max(0, parseFloat(midtermScore) || 0));
+  const sasNum = Math.min(100, Math.max(0, parseFloat(finalScore) || 0));
 
   const hasAnyGrade =
-    dailyScore !== '' ||
+    tpScoresStr.some((v) => v !== '') ||
     practicalScore !== '' ||
     midtermScore !== '' ||
     finalScore !== '';
-  const liveFinalScore = calculateFinalScore(nhNum, npNum, ptsNum, pasNum);
+
+  const liveTpAvg = calculateTpAverageFromList(parsedTpNums);
+  const liveFinalScore = calculateFinalScoreFromList(
+    parsedTpNums,
+    npNum,
+    stsNum,
+    sasNum
+  );
   const livePredicate = calculatePredicate(liveFinalScore);
   const liveStatus = calculateStatus(liveFinalScore, kktp);
 
@@ -103,7 +153,7 @@ export const GradeForm: React.FC<GradeFormProps> = ({
     const selectedId = e.target.value;
     if (!selectedId) {
       onSelectExistingStudent(null);
-      resetForm();
+      resetForm(tpList.length);
       return;
     }
     const found = students.find((s) => s.id === selectedId) || null;
@@ -118,33 +168,34 @@ export const GradeForm: React.FC<GradeFormProps> = ({
       return;
     }
 
-    const dVal = parseFloat(dailyScore);
-    const pVal = parseFloat(practicalScore);
-    const mVal = parseFloat(midtermScore);
-    const fVal = parseFloat(finalScore);
+    const vTpList = tpList.map((_, idx) => parseFloat(tpScoresStr[idx] ?? ''));
+    const vPraktik = parseFloat(practicalScore);
+    const vSts = parseFloat(midtermScore);
+    const vSas = parseFloat(finalScore);
 
-    if (isNaN(dVal) || isNaN(pVal) || isNaN(mVal) || isNaN(fVal)) {
+    const allVals = [...vTpList, vPraktik, vSts, vSas];
+
+    if (allVals.some((v) => isNaN(v))) {
       setErrorMsg(
-        'Semua kolom nilai (NH, NP, PTS, PAS) harus diisi angka yang valid (0-100)'
+        `Semua kolom nilai (${tpList
+          .map((_, i) => `TP${i + 1}`)
+          .join(', ')}, Nilai Praktik, STS, SAS) harus diisi angka yang valid (0-100)`
       );
       return;
     }
 
-    if (
-      dVal < 0 ||
-      dVal > 100 ||
-      pVal < 0 ||
-      pVal > 100 ||
-      mVal < 0 ||
-      mVal > 100 ||
-      fVal < 0 ||
-      fVal > 100
-    ) {
+    if (allVals.some((v) => v < 0 || v > 100)) {
       setErrorMsg('Rentang nilai harus berada di antara 0 sampai 100');
       return;
     }
 
-    const calculatedReportScore = calculateFinalScore(dVal, pVal, mVal, fVal);
+    const avgTp = calculateTpAverageFromList(vTpList);
+    const calculatedReportScore = calculateFinalScoreFromList(
+      vTpList,
+      vPraktik,
+      vSts,
+      vSas
+    );
     const predicate = calculatePredicate(calculatedReportScore);
     const status = calculateStatus(calculatedReportScore, kktp);
 
@@ -155,10 +206,15 @@ export const GradeForm: React.FC<GradeFormProps> = ({
         nis: nis.trim() || matchedExistingStudent?.nis || '',
         name: name.trim(),
         gender,
-        dailyScore: dVal,
-        practicalScore: pVal,
-        midtermScore: mVal,
-        finalScore: fVal,
+        tp1Score: vTpList[0] ?? 0,
+        tp2Score: vTpList[1] ?? 0,
+        tp3Score: vTpList[2] ?? 0,
+        tp4Score: vTpList[3] ?? 0,
+        tpScores: vTpList,
+        dailyScore: avgTp,
+        practicalScore: vPraktik,
+        midtermScore: vSts,
+        finalScore: vSas,
         finalReportScore: calculatedReportScore,
         predicate,
         status,
@@ -171,11 +227,57 @@ export const GradeForm: React.FC<GradeFormProps> = ({
     );
 
     if (!editingStudent) {
-      resetForm();
+      resetForm(tpList.length);
     }
   };
 
+  const commitTpDefinitionList = (nextList: string[]) => {
+    if (!onUpdateTpDefinition) return;
+    const cleaned = nextList
+      .slice(0, MAX_TP_COUNT)
+      .map(
+        (t, idx) =>
+          String(t ?? '').trim().slice(0, 300) ||
+          `Tujuan Pembelajaran ${idx + 1} (${currentClass})`
+      );
+    onUpdateTpDefinition({
+      kelas: currentClass,
+      tp1: cleaned[0] ?? '',
+      tp2: cleaned[1] ?? '',
+      tp3: cleaned[2] ?? '',
+      tp4: cleaned[3] ?? '',
+      tpList: cleaned,
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
+  const handleSaveInlineTpNames = () => {
+    commitTpDefinitionList(tpNameDraftList);
+    setIsEditingTpNames(false);
+  };
+
+  const handleAddTpInline = () => {
+    if (!onUpdateTpDefinition) return;
+    const baseList = isEditingTpNames ? tpNameDraftList : tpList;
+    if (baseList.length >= MAX_TP_COUNT) return;
+    const nextIdx = baseList.length;
+    const suggested = atpRows[nextIdx]?.tujuanPembelajaran
+      ? atpRows[nextIdx].tujuanPembelajaran.slice(0, 300)
+      : `Tujuan Pembelajaran ${nextIdx + 1} (${currentClass})`;
+    const nextList = [...baseList, suggested];
+    setTpNameDraftList(nextList);
+    commitTpDefinitionList(nextList);
+    setIsEditingTpNames(true);
+  };
+
+  const handleRemoveTpInline = (idxToRemove: number) => {
+    if (tpNameDraftList.length <= 1) return;
+    const nextList = tpNameDraftList.filter((_, idx) => idx !== idxToRemove);
+    setTpNameDraftList(nextList);
+  };
+
   const isUpdateMode = Boolean(editingStudent || matchedExistingStudent);
+  const formulaItems = tpList.map((_, i) => `TP${i + 1}`).join(' + ');
 
   return (
     <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden no-print">
@@ -316,33 +418,171 @@ export const GradeForm: React.FC<GradeFormProps> = ({
           </div>
         </div>
 
-        <div className="pt-1 border-t border-slate-100">
-          <div className="text-xs font-bold text-slate-800 mb-2.5 flex items-center gap-1.5">
-            <span>Parameter Komponen Nilai PJOK</span>
-            <span className="text-[11px] text-slate-400 font-normal">(Skala 0 - 100)</span>
+        {/* Nilai Tujuan Pembelajaran (TP1 - TPN) */}
+        <div className="pt-2 border-t border-slate-100 space-y-2.5">
+          <div className="text-xs font-bold text-slate-800 flex flex-wrap items-center justify-between gap-2">
+            <span>
+              Nilai Tujuan Pembelajaran ({tpList.length} TP)
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {onUpdateTpDefinition && tpList.length < MAX_TP_COUNT && (
+                <button
+                  type="button"
+                  onClick={handleAddTpInline}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold rounded border bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 cursor-pointer transition-colors"
+                  title={`Tambah TP ${tpList.length + 1} untuk ${currentClass}`}
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>Tambah TP</span>
+                </button>
+              )}
+              {onUpdateTpDefinition && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isEditingTpNames) {
+                      handleSaveInlineTpNames();
+                    } else {
+                      setTpNameDraftList(getTpListFromDefinition(tpDefinition));
+                      setIsEditingTpNames(true);
+                    }
+                  }}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold rounded border cursor-pointer transition-colors ${
+                    isEditingTpNames
+                      ? 'bg-indigo-600 text-white border-indigo-600'
+                      : 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'
+                  }`}
+                >
+                  {isEditingTpNames ? (
+                    <>
+                      <Check className="w-3 h-3" />
+                      <span>Simpan Nama TP</span>
+                    </>
+                  ) : (
+                    <>
+                      <Edit3 className="w-3 h-3" />
+                      <span>Ketik Nama TP</span>
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                Harian (NH) <span className="text-red-500">*</span>
-              </label>
-              <input
-                type="number"
-                min="0"
-                max="100"
-                step="any"
-                required
-                value={dailyScore}
-                onChange={(e) => setDailyScore(e.target.value)}
-                placeholder="0 - 100"
-                className="w-full px-2.5 py-2 text-xs sm:text-sm font-mono rounded-lg border border-slate-300 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 bg-white"
-              />
-            </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            {(isEditingTpNames ? tpNameDraftList : tpList).map((tpDesc, idx) => {
+              const draftText = tpNameDraftList[idx] ?? tpDesc;
+              const matchedAtpIdx = atpRows.findIndex(
+                (r) => r.tujuanPembelajaran.trim().slice(0, 300) === draftText.trim()
+              );
+              return (
+                <div
+                  key={idx}
+                  className="bg-indigo-50/40 border border-indigo-100 rounded-lg p-2 space-y-1.5"
+                  title={tpDesc}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <label className="block text-[11px] font-bold text-indigo-900">
+                      TP {idx + 1} <span className="text-red-500">*</span>
+                    </label>
+                    {isEditingTpNames && tpNameDraftList.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveTpInline(idx)}
+                        title={`Hapus TP ${idx + 1}`}
+                        className="text-slate-400 hover:text-red-600 cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
 
+                  {isEditingTpNames ? (
+                    <div className="space-y-1">
+                      {atpRows.length > 0 && (
+                        <select
+                          aria-label={`Pilih nama TP ${idx + 1} dari ATP`}
+                          value={matchedAtpIdx >= 0 ? String(matchedAtpIdx) : '__custom__'}
+                          onChange={(e) => {
+                            if (e.target.value === '__custom__') return;
+                            const row = atpRows[Number(e.target.value)];
+                            if (row) {
+                              setTpNameDraftList((prev) =>
+                                prev.map((item, i) =>
+                                  i === idx ? row.tujuanPembelajaran.slice(0, 300) : item
+                                )
+                              );
+                            }
+                          }}
+                          className="w-full px-1.5 py-1 text-[10px] rounded border border-indigo-200 bg-white text-slate-700 focus:outline-none focus:border-indigo-600"
+                        >
+                          <option value="__custom__">Ketik manual...</option>
+                          {atpRows.map((row, rIdx) => (
+                            <option key={row.id || rIdx} value={String(rIdx)}>
+                              ATP {row.no || rIdx + 1}: {row.tujuanPembelajaran.slice(0, 45)}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      <input
+                        type="text"
+                        maxLength={300}
+                        aria-label={`Ketik nama TP ${idx + 1}`}
+                        value={draftText}
+                        onChange={(e) =>
+                          setTpNameDraftList((prev) =>
+                            prev.map((item, i) => (i === idx ? e.target.value : item))
+                          )
+                        }
+                        placeholder={`Ketik nama TP ${idx + 1}...`}
+                        className="w-full px-2 py-1 text-[11px] rounded border border-indigo-300 bg-white text-slate-800 focus:outline-none focus:border-indigo-600"
+                      />
+                    </div>
+                  ) : (
+                    <p
+                      className="text-[10px] text-slate-500 truncate"
+                      title={tpDesc}
+                    >
+                      {tpDesc}
+                    </p>
+                  )}
+
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="any"
+                    required
+                    value={tpScoresStr[idx] ?? ''}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setTpScoresStr((prev) => {
+                        const next = Array.from(
+                          { length: tpList.length },
+                          (_, i) => prev[i] ?? ''
+                        );
+                        next[idx] = val;
+                        return next;
+                      });
+                    }}
+                    placeholder="Nilai 0 - 100"
+                    className="w-full px-2.5 py-1.5 text-xs sm:text-sm font-mono rounded-lg border border-slate-300 focus:outline-none focus:border-indigo-600 focus:ring-1 focus:ring-indigo-600 bg-white"
+                  />
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Nilai Praktik, STS, SAS */}
+        <div className="pt-2 border-t border-slate-100">
+          <div className="text-xs font-bold text-slate-800 mb-2">
+            Nilai Praktik &amp; Sumatif Semester
+          </div>
+          <div className="grid grid-cols-3 gap-2.5">
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                Praktik (NP) <span className="text-red-500">*</span>
+                Nilai Praktik <span className="text-red-500">*</span>
               </label>
               <input
                 type="number"
@@ -359,7 +599,7 @@ export const GradeForm: React.FC<GradeFormProps> = ({
 
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                PTS / STS <span className="text-red-500">*</span>
+                STS <span className="text-red-500">*</span>
               </label>
               <input
                 type="number"
@@ -376,7 +616,7 @@ export const GradeForm: React.FC<GradeFormProps> = ({
 
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                PAS / SAS <span className="text-red-500">*</span>
+                SAS <span className="text-red-500">*</span>
               </label>
               <input
                 type="number"
@@ -394,18 +634,23 @@ export const GradeForm: React.FC<GradeFormProps> = ({
         </div>
 
         {/* Live Automatic Calculation Panel */}
-        <div className="bg-gradient-to-br from-blue-50/80 to-indigo-50/50 border border-blue-200/80 rounded-xl p-3.5 flex items-center justify-between">
-          <div className="space-y-0.5">
+        <div className="bg-gradient-to-br from-blue-50/80 to-indigo-50/50 border border-blue-200/80 rounded-xl p-3.5 flex items-center justify-between gap-3">
+          <div className="space-y-0.5 min-w-0">
             <div className="flex items-center gap-1.5 text-xs font-bold text-blue-900">
-              <Calculator className="w-3.5 h-3.5 text-blue-600" />
+              <Calculator className="w-3.5 h-3.5 text-blue-600 shrink-0" />
               <span>Kalkulasi Otomatis Nilai Rapor</span>
             </div>
-            <p className="text-[11px] text-slate-500">
-              Rumus Standar: (NH + NP + PTS + PAS) ÷ 4
+            <p className="text-[11px] text-slate-500 truncate" title={`(${formulaItems} + Praktik + STS + SAS) ÷ ${tpList.length + 3}`}>
+              ({formulaItems} + Praktik + STS + SAS) ÷ {tpList.length + 3}
             </p>
+            {hasAnyGrade && (
+              <p className="text-[11px] text-indigo-700 font-medium font-mono">
+                Rata-rata TP: {liveTpAvg.toFixed(1)}
+              </p>
+            )}
           </div>
 
-          <div className="text-right">
+          <div className="text-right shrink-0">
             <div className="text-2xl font-extrabold text-blue-900 font-mono tracking-tight">
               {hasAnyGrade ? liveFinalScore.toFixed(2) : '0.00'}
             </div>

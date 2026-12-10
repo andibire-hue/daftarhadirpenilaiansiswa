@@ -19,12 +19,17 @@ import {
   AlertTriangle,
   Users,
 } from 'lucide-react';
-import { StudentGrade, ClassGrade } from '../types';
+import { StudentGrade, ClassGrade, ClassTpDefinition } from '../types';
+import {
+  getStudentTpScores,
+  getTpListFromDefinition,
+} from '../utils/gradeCalculations';
 
 interface ClassAnalyticsDashboardProps {
   currentClass: ClassGrade;
   students: StudentGrade[];
   kktp: number;
+  tpDefinition?: ClassTpDefinition;
 }
 
 type ChartMode = 'distribution' | 'kktp' | 'students';
@@ -110,6 +115,7 @@ export const ClassAnalyticsDashboard: React.FC<ClassAnalyticsDashboardProps> = (
   currentClass,
   students,
   kktp,
+  tpDefinition,
 }) => {
   const [isExpanded, setIsExpanded] = useState(true);
   const [chartMode, setChartMode] = useState<ChartMode>('distribution');
@@ -191,29 +197,36 @@ export const ClassAnalyticsDashboard: React.FC<ClassAnalyticsDashboardProps> = (
         color: s.finalReportScore >= kktp ? '#2563eb' : '#dc2626',
       }));
 
+    const tpList = getTpListFromDefinition(tpDefinition);
     const componentAverages =
       total > 0
         ? [
-            {
-              name: 'Harian (NH)',
+            ...tpList.map((tpText, idx) => ({
+              name: tpText ? `TP ${idx + 1} · ${tpText}` : `TP ${idx + 1}`,
               avg: Number(
-                (students.reduce((acc, s) => acc + s.dailyScore, 0) / total).toFixed(1)
+                (
+                  students.reduce(
+                    (acc, s) =>
+                      acc + (getStudentTpScores(s, tpList.length)[idx] ?? 0),
+                    0
+                  ) / total
+                ).toFixed(1)
               ),
-            },
+            })),
             {
-              name: 'Praktik (NP)',
+              name: 'Nilai Praktik',
               avg: Number(
                 (students.reduce((acc, s) => acc + s.practicalScore, 0) / total).toFixed(1)
               ),
             },
             {
-              name: 'PTS / STS',
+              name: 'STS',
               avg: Number(
                 (students.reduce((acc, s) => acc + s.midtermScore, 0) / total).toFixed(1)
               ),
             },
             {
-              name: 'PAS / SAS',
+              name: 'SAS',
               avg: Number(
                 (students.reduce((acc, s) => acc + s.finalScore, 0) / total).toFixed(1)
               ),
@@ -230,7 +243,7 @@ export const ClassAnalyticsDashboard: React.FC<ClassAnalyticsDashboardProps> = (
       perStudentData,
       componentAverages,
     };
-  }, [students, kktp]);
+  }, [students, kktp, tpDefinition]);
 
   if (students.length === 0) {
     return (
@@ -544,9 +557,14 @@ export const ClassAnalyticsDashboard: React.FC<ClassAnalyticsDashboardProps> = (
               <div className="space-y-2">
                 {analytics.componentAverages.map((comp) => (
                   <div key={comp.name} className="space-y-1">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-slate-600 font-medium">{comp.name}</span>
-                      <span className="font-mono font-bold text-slate-800">
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span
+                        className="text-slate-600 font-medium truncate"
+                        title={comp.name}
+                      >
+                        {comp.name}
+                      </span>
+                      <span className="font-mono font-bold text-slate-800 shrink-0">
                         {comp.avg.toFixed(1)}
                       </span>
                     </div>

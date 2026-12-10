@@ -97,10 +97,10 @@ export const Header: React.FC<HeaderProps> = ({
             onClick={onOpenUploadModal}
             type="button"
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white shadow-xs transition-colors cursor-pointer"
-            title="Upload berkas Excel (.xlsx, .xls) atau CSV perkelas"
+            title="Unduh template nilai Excel (.xlsx), isi di Excel, lalu import ke aplikasi"
           >
             <UploadCloud className="w-4 h-4 text-indigo-200" />
-            <span>Upload Data Siswa</span>
+            <span>Template &amp; Import Excel</span>
           </button>
 
           <button

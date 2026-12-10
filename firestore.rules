@@ -59,9 +59,37 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidTpDefinition(data, wsId) {
+      return data.keys().hasAll([
+          'workspaceId', 'kelas', 'tp1', 'tp2', 'tp3', 'tp4',
+          'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'workspaceId', 'kelas', 'tp1', 'tp2', 'tp3', 'tp4', 'tpList',
+          'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.workspaceId is string && data.workspaceId == wsId
+        && isValidKelas(data.kelas)
+        && data.tp1 is string && data.tp1.size() <= 300
+        && data.tp2 is string && data.tp2.size() <= 300
+        && data.tp3 is string && data.tp3.size() <= 300
+        && data.tp4 is string && data.tp4.size() <= 300
+        && (!('tpList' in data) || (
+          data.tpList is list
+          && data.tpList.size() >= 1
+          && data.tpList.size() <= 12
+          && data.tpList[0] is string
+          && data.tpList[0].size() <= 300
+        ))
+        && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 60
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidStudentGrade(data, wsId) {
       return data.keys().hasAll([
           'workspaceId', 'localId', 'kelas', 'nis', 'name', 'gender',
+          'tp1Score', 'tp2Score', 'tp3Score', 'tp4Score',
           'dailyScore', 'practicalScore', 'midtermScore',
           'finalScore', 'finalReportScore', 'predicate', 'status',
           'notes', 'heightCm', 'weightKg', 'favoriteSport',
@@ -69,6 +97,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'workspaceId', 'localId', 'kelas', 'nis', 'name', 'gender',
+          'tp1Score', 'tp2Score', 'tp3Score', 'tp4Score', 'tpScores',
           'dailyScore', 'practicalScore', 'midtermScore',
           'finalScore', 'finalReportScore', 'predicate', 'status',
           'notes', 'heightCm', 'weightKg', 'favoriteSport',
@@ -80,6 +109,16 @@ service cloud.firestore {
         && data.nis is string && data.nis.size() <= 40
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 150
         && data.gender is string && data.gender in ['L', 'P']
+        && isValidScore(data.tp1Score)
+        && isValidScore(data.tp2Score)
+        && isValidScore(data.tp3Score)
+        && isValidScore(data.tp4Score)
+        && (!('tpScores' in data) || (
+          data.tpScores is list
+          && data.tpScores.size() >= 1
+          && data.tpScores.size() <= 12
+          && isValidScore(data.tpScores[0])
+        ))
         && isValidScore(data.dailyScore)
         && isValidScore(data.practicalScore)
         && isValidScore(data.midtermScore)
@@ -198,6 +237,24 @@ service cloud.firestore {
         allow delete: if isValidWorkspaceId(workspaceId) && isValidId(settingId) && existing().workspaceId == workspaceId;
       }
 
+      match /tpDefinitions/{classKey} {
+        allow get: if isValidWorkspaceId(workspaceId) && isValidId(classKey) && existing().workspaceId == workspaceId;
+        allow list: if isValidWorkspaceId(workspaceId) && existing().workspaceId == workspaceId;
+        allow create: if isValidWorkspaceId(workspaceId) && isValidId(classKey)
+          && isValidTpDefinition(incoming(), workspaceId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidWorkspaceId(workspaceId) && isValidId(classKey)
+          && isValidTpDefinition(incoming(), workspaceId)
+          && incoming().workspaceId == existing().workspaceId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'kelas', 'tp1', 'tp2', 'tp3', 'tp4', 'tpList', 'clientUpdatedAt', 'updatedAt'
+          ]);
+        allow delete: if isValidWorkspaceId(workspaceId) && isValidId(classKey) && existing().workspaceId == workspaceId;
+      }
+
       match /students/{studentId} {
         allow get: if isValidWorkspaceId(workspaceId) && isValidId(studentId) && existing().workspaceId == workspaceId;
         allow list: if isValidWorkspaceId(workspaceId) && existing().workspaceId == workspaceId;
@@ -212,6 +269,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'localId', 'kelas', 'nis', 'name', 'gender',
+            'tp1Score', 'tp2Score', 'tp3Score', 'tp4Score', 'tpScores',
             'dailyScore', 'practicalScore', 'midtermScore',
             'finalScore', 'finalReportScore', 'predicate', 'status',
             'notes', 'heightCm', 'weightKg', 'favoriteSport',

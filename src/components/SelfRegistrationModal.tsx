@@ -9,13 +9,25 @@ import {
   ArrowRight,
   Info,
 } from 'lucide-react';
-import { StudentGrade, ClassGrade, SchoolInfo } from '../types';
-import { calculateFinalScore, calculatePredicate, calculateStatus } from '../utils/gradeCalculations';
+import {
+  StudentGrade,
+  ClassGrade,
+  SchoolInfo,
+  ClassTpDefinition,
+} from '../types';
+import {
+  calculateFinalScoreFromList,
+  calculatePredicate,
+  calculateStatus,
+  calculateTpAverageFromList,
+  getTpListFromDefinition,
+} from '../utils/gradeCalculations';
 
 interface SelfRegistrationModalProps {
   isOpen: boolean;
   defaultClass: ClassGrade;
   schoolInfo: SchoolInfo;
+  allTpDefinitions?: Record<ClassGrade, ClassTpDefinition>;
   onClose: () => void;
   onSaveSelfStudent: (targetClass: ClassGrade, student: Omit<StudentGrade, 'id' | 'updatedAt'>) => void;
   onBatchAddStudents: (targetClass: ClassGrade, students: Array<Omit<StudentGrade, 'id' | 'updatedAt'>>) => void;
@@ -46,12 +58,15 @@ export const SelfRegistrationModal: React.FC<SelfRegistrationModalProps> = ({
   isOpen,
   defaultClass,
   schoolInfo,
+  allTpDefinitions,
   onClose,
   onSaveSelfStudent,
   onBatchAddStudents,
 }) => {
   const [activeTab, setActiveTab] = useState<'single' | 'batch'>('single');
   const [selectedClass, setSelectedClass] = useState<ClassGrade>(defaultClass);
+
+  const activeTpList = getTpListFromDefinition(allTpDefinitions?.[selectedClass]);
 
   // Single form states
   const [nis, setNis] = useState('');
@@ -61,7 +76,9 @@ export const SelfRegistrationModal: React.FC<SelfRegistrationModalProps> = ({
   const [weightKg, setWeightKg] = useState('');
   const [favoriteSport, setFavoriteSport] = useState(SPORTS_LIST[0]);
   const [includeGrades, setIncludeGrades] = useState(false);
-  const [dailyScore, setDailyScore] = useState('80');
+  const [tpScoresInput, setTpScoresInput] = useState<string[]>(() =>
+    activeTpList.map(() => '80')
+  );
   const [practicalScore, setPracticalScore] = useState('85');
   const [midtermScore, setMidtermScore] = useState('80');
   const [finalScore, setFinalScore] = useState('85');
@@ -75,8 +92,14 @@ export const SelfRegistrationModal: React.FC<SelfRegistrationModalProps> = ({
   const [submittedName, setSubmittedName] = useState<string | null>(null);
 
   useEffect(() => {
+    const len = getTpListFromDefinition(allTpDefinitions?.[selectedClass]).length;
+    setTpScoresInput((prev) => Array.from({ length: len }, (_, i) => prev[i] ?? '80'));
+  }, [selectedClass, allTpDefinitions]);
+
+  useEffect(() => {
     if (isOpen) {
       setSelectedClass(defaultClass);
+      const len = getTpListFromDefinition(allTpDefinitions?.[defaultClass]).length;
       setSubmittedName(null);
       setNis('');
       setName('');
@@ -85,7 +108,7 @@ export const SelfRegistrationModal: React.FC<SelfRegistrationModalProps> = ({
       setWeightKg('');
       setFavoriteSport(SPORTS_LIST[0]);
       setIncludeGrades(false);
-      setDailyScore('80');
+      setTpScoresInput(Array.from({ length: len }, () => '80'));
       setPracticalScore('85');
       setMidtermScore('80');
       setFinalScore('85');
@@ -102,12 +125,16 @@ export const SelfRegistrationModal: React.FC<SelfRegistrationModalProps> = ({
     e.preventDefault();
     if (!name.trim()) return;
 
-    const nh = includeGrades ? parseFloat(dailyScore) || 0 : 75;
-    const np = includeGrades ? parseFloat(practicalScore) || 0 : 80;
-    const pts = includeGrades ? parseFloat(midtermScore) || 0 : 75;
-    const pas = includeGrades ? parseFloat(finalScore) || 0 : 80;
+    const clamp = (val: string) => Math.min(100, Math.max(0, parseFloat(val) || 0));
+    const tpScores = activeTpList.map((_, idx) =>
+      includeGrades ? clamp(tpScoresInput[idx] ?? '75') : 75
+    );
+    const np = includeGrades ? clamp(practicalScore) : 80;
+    const sts = includeGrades ? clamp(midtermScore) : 75;
+    const sas = includeGrades ? clamp(finalScore) : 80;
 
-    const finalReportScore = calculateFinalScore(nh, np, pts, pas);
+    const dailyScore = calculateTpAverageFromList(tpScores);
+    const finalReportScore = calculateFinalScoreFromList(tpScores, np, sts, sas);
     const predicate = calculatePredicate(finalReportScore);
     const status = calculateStatus(finalReportScore, schoolInfo.kktp);
 
@@ -115,10 +142,15 @@ export const SelfRegistrationModal: React.FC<SelfRegistrationModalProps> = ({
       nis: nis.trim() || String(Math.floor(100 + Math.random() * 900)),
       name: name.trim(),
       gender,
-      dailyScore: nh,
+      tp1Score: tpScores[0] ?? 75,
+      tp2Score: tpScores[1] ?? 75,
+      tp3Score: tpScores[2] ?? 75,
+      tp4Score: tpScores[3] ?? 75,
+      tpScores,
+      dailyScore,
       practicalScore: np,
-      midtermScore: pts,
-      finalScore: pas,
+      midtermScore: sts,
+      finalScore: sas,
       finalReportScore,
       predicate,
       status,
@@ -177,20 +209,26 @@ export const SelfRegistrationModal: React.FC<SelfRegistrationModalProps> = ({
     if (batchPreview.length === 0) return;
 
     const newStudents: Array<Omit<StudentGrade, 'id' | 'updatedAt'>> = batchPreview.map((item) => {
-      const nh = 75;
+      const tpScores = activeTpList.map(() => 75);
       const np = 80;
-      const pts = 75;
-      const pas = 80;
-      const finalReportScore = calculateFinalScore(nh, np, pts, pas);
+      const sts = 75;
+      const sas = 80;
+      const dailyScore = calculateTpAverageFromList(tpScores);
+      const finalReportScore = calculateFinalScoreFromList(tpScores, np, sts, sas);
 
       return {
         nis: item.nis,
         name: item.name,
         gender: item.gender,
-        dailyScore: nh,
+        tp1Score: tpScores[0] ?? 75,
+        tp2Score: tpScores[1] ?? 75,
+        tp3Score: tpScores[2] ?? 75,
+        tp4Score: tpScores[3] ?? 75,
+        tpScores,
+        dailyScore,
         practicalScore: np,
-        midtermScore: pts,
-        finalScore: pas,
+        midtermScore: sts,
+        finalScore: sas,
         finalReportScore,
         predicate: calculatePredicate(finalReportScore),
         status: calculateStatus(finalReportScore, schoolInfo.kktp),
@@ -479,58 +517,71 @@ export const SelfRegistrationModal: React.FC<SelfRegistrationModalProps> = ({
                 </label>
 
                 {includeGrades && (
-                  <div className="grid grid-cols-4 gap-2 pt-1 animate-in fade-in duration-150">
-                    <div>
-                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
-                        NH
-                      </label>
-                      <input
-                        type="number"
-                        min="0"
-                        max="100"
-                        value={dailyScore}
-                        onChange={(e) => setDailyScore(e.target.value)}
-                        className="w-full px-2 py-1 text-xs font-mono border rounded"
-                      />
+                  <div className="space-y-2 pt-1 animate-in fade-in duration-150">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {activeTpList.map((tpName, idx) => (
+                        <div key={idx} title={tpName}>
+                          <label className="block text-[10px] font-bold text-indigo-700 mb-0.5 truncate">
+                            TP {idx + 1}
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            max="100"
+                            value={tpScoresInput[idx] ?? '80'}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setTpScoresInput((prev) =>
+                                activeTpList.map((_, i) =>
+                                  i === idx ? val : (prev[i] ?? '80')
+                                )
+                              );
+                            }}
+                            className="w-full px-2 py-1 text-xs font-mono border border-slate-300 rounded"
+                          />
+                        </div>
+                      ))}
                     </div>
-                    <div>
-                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
-                        NP
-                      </label>
-                      <input
-                        type="number"
-                        min="0"
-                        max="100"
-                        value={practicalScore}
-                        onChange={(e) => setPracticalScore(e.target.value)}
-                        className="w-full px-2 py-1 text-xs font-mono border rounded"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
-                        PTS
-                      </label>
-                      <input
-                        type="number"
-                        min="0"
-                        max="100"
-                        value={midtermScore}
-                        onChange={(e) => setMidtermScore(e.target.value)}
-                        className="w-full px-2 py-1 text-xs font-mono border rounded"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
-                        PAS
-                      </label>
-                      <input
-                        type="number"
-                        min="0"
-                        max="100"
-                        value={finalScore}
-                        onChange={(e) => setFinalScore(e.target.value)}
-                        className="w-full px-2 py-1 text-xs font-mono border rounded"
-                      />
+                    <div className="grid grid-cols-3 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
+                          Nilai Praktik
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          max="100"
+                          value={practicalScore}
+                          onChange={(e) => setPracticalScore(e.target.value)}
+                          className="w-full px-2 py-1 text-xs font-mono border border-slate-300 rounded"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
+                          STS
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          max="100"
+                          value={midtermScore}
+                          onChange={(e) => setMidtermScore(e.target.value)}
+                          className="w-full px-2 py-1 text-xs font-mono border border-slate-300 rounded"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
+                          SAS
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          max="100"
+                          value={finalScore}
+                          onChange={(e) => setFinalScore(e.target.value)}
+                          className="w-full px-2 py-1 text-xs font-mono border border-slate-300 rounded"
+                        />
+                      </div>
                     </div>
                   </div>
                 )}

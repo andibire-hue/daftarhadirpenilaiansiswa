@@ -74,9 +74,69 @@
         "updatedAt"
       ]
     },
+    "ClassTpDefinition": {
+      "title": "ClassTpDefinition",
+      "description": "Daftar Tujuan Pembelajaran (TP1-TP4) yang dapat diisi mandiri untuk setiap kelas.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kelas": {
+          "type": "string",
+          "enum": ["Kelas 1", "Kelas 2", "Kelas 3", "Kelas 4", "Kelas 5", "Kelas 6"]
+        },
+        "tp1": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "tp2": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "tp3": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "tp4": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "tpList": {
+          "type": "array",
+          "description": "Daftar nama Tujuan Pembelajaran (TP 1..TP N, maks 12 item)"
+        },
+        "clientUpdatedAt": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "workspaceId",
+        "kelas",
+        "tp1",
+        "tp2",
+        "tp3",
+        "tp4",
+        "clientUpdatedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "StudentGradeRecord": {
       "title": "StudentGradeRecord",
-      "description": "Data siswa dan nilai PJOK per siswa per kelas (Kelas 1 s.d. Kelas 6).",
+      "description": "Data siswa dan nilai PJOK per Tujuan Pembelajaran (TP1-TP4, Praktik, STS, SAS) per kelas.",
       "type": "object",
       "properties": {
         "workspaceId": {
@@ -106,6 +166,22 @@
         "gender": {
           "type": "string",
           "enum": ["L", "P"]
+        },
+        "tp1Score": {
+          "type": "number"
+        },
+        "tp2Score": {
+          "type": "number"
+        },
+        "tp3Score": {
+          "type": "number"
+        },
+        "tp4Score": {
+          "type": "number"
+        },
+        "tpScores": {
+          "type": "array",
+          "description": "Daftar nilai dinamis sesuai jumlah TP per kelas (maks 12 item)"
         },
         "dailyScore": {
           "type": "number"
@@ -167,6 +243,10 @@
         "nis",
         "name",
         "gender",
+        "tp1Score",
+        "tp2Score",
+        "tp3Score",
+        "tp4Score",
         "dailyScore",
         "practicalScore",
         "midtermScore",
@@ -368,9 +448,13 @@
       "schema": { "$ref": "#/entities/SchoolSettings" },
       "description": "Pengaturan sekolah dan standar KKTP per ruang kerja sekolah."
     },
+    "/workspaces/{workspaceId}/tpDefinitions/{classKey}": {
+      "schema": { "$ref": "#/entities/ClassTpDefinition" },
+      "description": "Definisi Tujuan Pembelajaran (TP1-TP4) yang dapat diisi mandiri per kelas."
+    },
     "/workspaces/{workspaceId}/students/{studentId}": {
       "schema": { "$ref": "#/entities/StudentGradeRecord" },
-      "description": "Data siswa dan nilai rapor PJOK per kelas."
+      "description": "Data siswa dan nilai TP1-TP4, Praktik, STS, SAS per kelas."
     },
     "/workspaces/{workspaceId}/attendanceSessions/{sessionId}": {
       "schema": { "$ref": "#/entities/AttendanceSessionRecord" },

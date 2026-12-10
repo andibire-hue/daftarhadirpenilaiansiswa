@@ -1,11 +1,16 @@
 import React from 'react';
-import { StudentGrade, ClassGrade, SchoolInfo } from '../types';
-import { getPredicateDescription } from '../utils/gradeCalculations';
+import { StudentGrade, ClassGrade, SchoolInfo, ClassTpDefinition } from '../types';
+import {
+  getPredicateDescription,
+  getStudentTpScores,
+  getTpListFromDefinition,
+} from '../utils/gradeCalculations';
 
 interface PrintSheetProps {
   currentClass: ClassGrade;
   students: StudentGrade[];
   schoolInfo: SchoolInfo;
+  tpDefinition: ClassTpDefinition;
   previewMode?: boolean;
 }
 
@@ -13,6 +18,7 @@ export const PrintSheet: React.FC<PrintSheetProps> = ({
   currentClass,
   students,
   schoolInfo,
+  tpDefinition,
   previewMode = false,
 }) => {
   const currentDate = new Date().toLocaleDateString('id-ID', {
@@ -21,11 +27,23 @@ export const PrintSheet: React.FC<PrintSheetProps> = ({
     year: 'numeric',
   });
 
+  const tpList = getTpListFromDefinition(tpDefinition);
+  const tpCount = tpList.length;
+
   const count = students.length;
-  const avgNH = count > 0 ? (students.reduce((a, b) => a + b.dailyScore, 0) / count).toFixed(1) : '0.0';
+  const avgTPs = tpList.map((_, idx) =>
+    count > 0
+      ? (
+          students.reduce(
+            (acc, s) => acc + (getStudentTpScores(s, tpCount)[idx] ?? 0),
+            0
+          ) / count
+        ).toFixed(1)
+      : '0.0'
+  );
   const avgNP = count > 0 ? (students.reduce((a, b) => a + b.practicalScore, 0) / count).toFixed(1) : '0.0';
-  const avgPTS = count > 0 ? (students.reduce((a, b) => a + b.midtermScore, 0) / count).toFixed(1) : '0.0';
-  const avgPAS = count > 0 ? (students.reduce((a, b) => a + b.finalScore, 0) / count).toFixed(1) : '0.0';
+  const avgSTS = count > 0 ? (students.reduce((a, b) => a + b.midtermScore, 0) / count).toFixed(1) : '0.0';
+  const avgSAS = count > 0 ? (students.reduce((a, b) => a + b.finalScore, 0) / count).toFixed(1) : '0.0';
   const avgNA = count > 0 ? (students.reduce((a, b) => a + b.finalReportScore, 0) / count).toFixed(2) : '0.00';
 
   return (
@@ -65,63 +83,93 @@ export const PrintSheet: React.FC<PrintSheetProps> = ({
       </div>
 
       {/* Print Table */}
-      <table className="print-table text-xs w-full mb-8">
+      <table className="print-table text-xs w-full mb-5">
         <thead>
           <tr className="bg-slate-100 font-bold text-center">
-            <th style={{ width: '35px' }}>No</th>
-            <th style={{ width: '65px' }}>NIS</th>
+            <th style={{ width: '28px' }}>No</th>
+            <th style={{ width: '50px' }}>NIS</th>
             <th style={{ textAlign: 'left' }}>Nama Siswa</th>
-            <th style={{ width: '40px' }}>L/P</th>
-            <th style={{ width: '45px' }}>NH</th>
-            <th style={{ width: '45px' }}>NP</th>
-            <th style={{ width: '45px' }}>PTS</th>
-            <th style={{ width: '45px' }}>PAS</th>
-            <th style={{ width: '60px' }}>Nilai Rapor</th>
-            <th style={{ width: '50px' }}>Predikat</th>
-            <th style={{ width: '65px' }}>Status</th>
-            <th style={{ textAlign: 'left' }}>Keterangan</th>
+            <th style={{ width: '28px' }}>L/P</th>
+            {tpList.map((_, idx) => (
+              <th key={idx} style={{ width: '34px' }}>
+                TP{idx + 1}
+              </th>
+            ))}
+            <th style={{ width: '44px' }}>Praktik</th>
+            <th style={{ width: '36px' }}>STS</th>
+            <th style={{ width: '36px' }}>SAS</th>
+            <th style={{ width: '52px' }}>Rapor</th>
+            <th style={{ width: '44px' }}>Predikat</th>
+            <th style={{ width: '54px' }}>Status</th>
+            <th style={{ textAlign: 'left' }}>Ket.</th>
           </tr>
         </thead>
         <tbody>
           {students.length === 0 ? (
             <tr>
-              <td colSpan={12} style={{ textAlign: 'center', padding: '20px', color: '#64748b' }}>
+              <td
+                colSpan={4 + tpCount + 7}
+                style={{ textAlign: 'center', padding: '20px', color: '#64748b' }}
+              >
                 Belum ada data siswa di {currentClass}.
               </td>
             </tr>
           ) : (
-            students.map((s, idx) => (
-              <tr key={s.id}>
-                <td style={{ textAlign: 'center' }}>{idx + 1}</td>
-                <td style={{ textAlign: 'center' }}>{s.nis || '-'}</td>
-                <td>{s.name}</td>
-                <td style={{ textAlign: 'center' }}>{s.gender}</td>
-                <td style={{ textAlign: 'right' }}>{s.dailyScore}</td>
-                <td style={{ textAlign: 'right' }}>{s.practicalScore}</td>
-                <td style={{ textAlign: 'right' }}>{s.midtermScore}</td>
-                <td style={{ textAlign: 'right' }}>{s.finalScore}</td>
-                <td style={{ textAlign: 'right', fontWeight: 'bold' }}>
-                  {s.finalReportScore.toFixed(2)}
-                </td>
-                <td style={{ textAlign: 'center', fontWeight: 'bold' }}>{s.predicate}</td>
-                <td style={{ textAlign: 'center' }}>{s.status}</td>
-                <td>{getPredicateDescription(s.predicate)}</td>
-              </tr>
-            ))
+            students.map((s, idx) => {
+              const tpScores = getStudentTpScores(s, tpCount);
+              return (
+                <tr key={s.id}>
+                  <td style={{ textAlign: 'center' }}>{idx + 1}</td>
+                  <td style={{ textAlign: 'center' }}>{s.nis || '-'}</td>
+                  <td>{s.name}</td>
+                  <td style={{ textAlign: 'center' }}>{s.gender}</td>
+                  {tpScores.map((val, tIdx) => (
+                    <td key={tIdx} style={{ textAlign: 'right' }}>
+                      {val}
+                    </td>
+                  ))}
+                  <td style={{ textAlign: 'right' }}>{s.practicalScore}</td>
+                  <td style={{ textAlign: 'right' }}>{s.midtermScore}</td>
+                  <td style={{ textAlign: 'right' }}>{s.finalScore}</td>
+                  <td style={{ textAlign: 'right', fontWeight: 'bold' }}>
+                    {s.finalReportScore.toFixed(2)}
+                  </td>
+                  <td style={{ textAlign: 'center', fontWeight: 'bold' }}>{s.predicate}</td>
+                  <td style={{ textAlign: 'center' }}>{s.status}</td>
+                  <td>{getPredicateDescription(s.predicate)}</td>
+                </tr>
+              );
+            })
           )}
         </tbody>
         <tfoot>
           <tr className="font-bold bg-slate-50">
             <td colSpan={4} style={{ textAlign: 'center' }}>RATA-RATA KELAS</td>
-            <td style={{ textAlign: 'right' }}>{avgNH}</td>
+            {avgTPs.map((avgVal, idx) => (
+              <td key={idx} style={{ textAlign: 'right' }}>
+                {avgVal}
+              </td>
+            ))}
             <td style={{ textAlign: 'right' }}>{avgNP}</td>
-            <td style={{ textAlign: 'right' }}>{avgPTS}</td>
-            <td style={{ textAlign: 'right' }}>{avgPAS}</td>
+            <td style={{ textAlign: 'right' }}>{avgSTS}</td>
+            <td style={{ textAlign: 'right' }}>{avgSAS}</td>
             <td style={{ textAlign: 'right' }}>{avgNA}</td>
             <td colSpan={3} style={{ textAlign: 'center' }}>KKTP: {schoolInfo.kktp}</td>
           </tr>
         </tfoot>
       </table>
+
+      {/* Legend Tujuan Pembelajaran */}
+      <div className="text-[11px] mb-6" style={{ border: '1px solid #cbd5e1', padding: '8px 10px' }}>
+        <div className="font-bold mb-1">
+          Keterangan Tujuan Pembelajaran ({currentClass}):
+        </div>
+        {tpList.map((tpText, idx) => (
+          <div key={idx}>
+            <b>TP {idx + 1}:</b> {tpText}
+          </div>
+        ))}
+      </div>
 
       {/* Signature Section */}
       <div className="grid grid-cols-2 text-xs pt-4" style={{ pageBreakInside: 'avoid' }}>

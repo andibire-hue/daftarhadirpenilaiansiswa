@@ -16,20 +16,30 @@ import {
   ClassAttendanceSession,
   ClassCurriculumPackage,
   ClassGrade,
+  ClassTpDefinition,
   CurriculumStoreState,
   SchoolInfo,
   StudentGrade,
 } from '../types';
 import {
+  createInitialTpDefinitionsMap,
+  loadAllTpDefinitions,
   loadClassAttendance,
   loadClassGrades,
   loadSchoolInfo,
+  normalizeStudentGrade,
+  saveAllTpDefinitions,
   saveClassAttendance,
   saveClassGrades,
   saveSchoolInfo,
 } from './storage';
 import { loadCurriculumStore, saveCurriculumStore } from './curriculumStorage';
 import { ALL_CURRICULUM_CLASSES } from './curriculumGenerator';
+import {
+  calculateTpAverageFromList,
+  getTpListFromDefinition,
+  MAX_TP_COUNT,
+} from './gradeCalculations';
 
 export const DEFAULT_WORKSPACE_ID = 'sdn_lokojuli_pjok_2026_2027';
 const WORKSPACE_STORAGE_KEY = 'lokojuli_pjok_workspace_id';
@@ -154,7 +164,40 @@ function buildSchoolPayload(workspaceId: string, info: SchoolInfo) {
   };
 }
 
+function buildTpDefinitionPayload(workspaceId: string, tpDef: ClassTpDefinition) {
+  const tpList = getTpListFromDefinition(tpDef)
+    .slice(0, MAX_TP_COUNT)
+    .map((item, idx) => String(item || '').trim().slice(0, 300) || `Tujuan Pembelajaran ${idx + 1}`);
+
+  return {
+    workspaceId,
+    kelas: tpDef.kelas,
+    tp1: tpList[0] ?? '',
+    tp2: tpList[1] ?? '',
+    tp3: tpList[2] ?? '',
+    tp4: tpList[3] ?? '',
+    tpList,
+    clientUpdatedAt: String(tpDef.updatedAt || new Date().toISOString()).slice(0, 60),
+  };
+}
+
 function buildStudentPayload(workspaceId: string, kelas: ClassGrade, s: StudentGrade) {
+  const rawTpScores =
+    Array.isArray(s.tpScores) && s.tpScores.length > 0
+      ? s.tpScores.slice(0, MAX_TP_COUNT).map(clampScore)
+      : [
+          clampScore(s.tp1Score !== undefined ? s.tp1Score : s.dailyScore),
+          clampScore(s.tp2Score !== undefined ? s.tp2Score : s.dailyScore),
+          clampScore(s.tp3Score !== undefined ? s.tp3Score : s.dailyScore),
+          clampScore(s.tp4Score !== undefined ? s.tp4Score : s.dailyScore),
+        ];
+
+  const tp1 = rawTpScores[0] ?? 0;
+  const tp2 = rawTpScores[1] ?? 0;
+  const tp3 = rawTpScores[2] ?? 0;
+  const tp4 = rawTpScores[3] ?? 0;
+  const avgTp = calculateTpAverageFromList(rawTpScores);
+
   return {
     workspaceId,
     localId: sanitizeDocId(s.id),
@@ -162,7 +205,12 @@ function buildStudentPayload(workspaceId: string, kelas: ClassGrade, s: StudentG
     nis: String(s.nis || '').slice(0, 40),
     name: (String(s.name || '').trim() || 'Siswa').slice(0, 150),
     gender: s.gender === 'P' ? 'P' : 'L',
-    dailyScore: clampScore(s.dailyScore),
+    tp1Score: tp1,
+    tp2Score: tp2,
+    tp3Score: tp3,
+    tp4Score: tp4,
+    tpScores: rawTpScores,
+    dailyScore: avgTp,
     practicalScore: clampScore(s.practicalScore),
     midtermScore: clampScore(s.midtermScore),
     finalScore: clampScore(s.finalScore),
@@ -255,6 +303,36 @@ export async function syncSchoolInfoToCloud(
     }
   } catch (error) {
     handleFirestoreError(error, existsInCloud ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export async function syncTpDefinitionToCloud(
+  workspaceId: string,
+  tpDef: ClassTpDefinition,
+  knownClassKeys: Set<string>
+): Promise<void> {
+  const key = classToKey(tpDef.kelas);
+  const path = `workspaces/${workspaceId}/tpDefinitions/${key}`;
+  const ref = doc(db, 'workspaces', workspaceId, 'tpDefinitions', key);
+  const payload = buildTpDefinitionPayload(workspaceId, tpDef);
+  const exists = knownClassKeys.has(key);
+  try {
+    if (exists) {
+      const { workspaceId: _ignore, ...updatable } = payload;
+      await updateDoc(ref, {
+        ...updatable,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      knownClassKeys.add(key);
+    }
+  } catch (error) {
+    handleFirestoreError(error, exists ? OperationType.UPDATE : OperationType.CREATE, path);
   }
 }
 
@@ -414,6 +492,10 @@ export async function syncCurriculumStoreToCloud(
 
 export interface CloudSnapshotCallbacks {
   onSchoolInfo: (info: SchoolInfo) => void;
+  onTpDefinitions: (
+    defs: Record<ClassGrade, ClassTpDefinition>,
+    cloudKeys: Set<string>
+  ) => void;
   onStudentsByClass: (byClass: Record<ClassGrade, StudentGrade[]>, cloudIds: Set<string>) => void;
   onAttendanceByClass: (
     byClass: Record<ClassGrade, ClassAttendanceSession[]>,
@@ -436,6 +518,10 @@ export async function bootstrapCloudFromLocalIfEmpty(workspaceId: string): Promi
     collection(db, 'workspaces', workspaceId, 'settings'),
     where('workspaceId', '==', workspaceId)
   );
+  const tpDefsQ = query(
+    collection(db, 'workspaces', workspaceId, 'tpDefinitions'),
+    where('workspaceId', '==', workspaceId)
+  );
   const studentsQ = query(
     collection(db, 'workspaces', workspaceId, 'students'),
     where('workspaceId', '==', workspaceId)
@@ -453,16 +539,18 @@ export async function bootstrapCloudFromLocalIfEmpty(workspaceId: string): Promi
     where('workspaceId', '==', workspaceId)
   );
 
-  let settingsSnap, studentsSnap, attSnap, currMetaSnap, currClsSnap;
+  let settingsSnap, tpDefsSnap, studentsSnap, attSnap, currMetaSnap, currClsSnap;
 
   try {
-    [settingsSnap, studentsSnap, attSnap, currMetaSnap, currClsSnap] = await Promise.all([
-      getDocs(settingsQ),
-      getDocs(studentsQ),
-      getDocs(attQ),
-      getDocs(currMetaQ),
-      getDocs(currClsQ),
-    ]);
+    [settingsSnap, tpDefsSnap, studentsSnap, attSnap, currMetaSnap, currClsSnap] =
+      await Promise.all([
+        getDocs(settingsQ),
+        getDocs(tpDefsQ),
+        getDocs(studentsQ),
+        getDocs(attQ),
+        getDocs(currMetaQ),
+        getDocs(currClsQ),
+      ]);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, `workspaces/${workspaceId}`);
   }
@@ -473,7 +561,16 @@ export async function bootstrapCloudFromLocalIfEmpty(workspaceId: string): Promi
     await syncSchoolInfoToCloud(workspaceId, localInfo, false);
   }
 
-  // 2. Students
+  // 2. TP Definitions
+  if (tpDefsSnap.empty) {
+    const localDefs = loadAllTpDefinitions();
+    const emptyTpSet = new Set<string>();
+    for (const cls of ALL_CLASSES) {
+      await syncTpDefinitionToCloud(workspaceId, localDefs[cls], emptyTpSet);
+    }
+  }
+
+  // 3. Students
   if (studentsSnap.empty) {
     const emptySet = new Set<string>();
     for (const cls of ALL_CLASSES) {
@@ -484,7 +581,7 @@ export async function bootstrapCloudFromLocalIfEmpty(workspaceId: string): Promi
     }
   }
 
-  // 3. Attendance
+  // 4. Attendance
   if (attSnap.empty) {
     const emptySet = new Set<string>();
     for (const cls of ALL_CLASSES) {
@@ -495,7 +592,7 @@ export async function bootstrapCloudFromLocalIfEmpty(workspaceId: string): Promi
     }
   }
 
-  // 4. Curriculum
+  // 5. Curriculum
   if (currMetaSnap.empty && currClsSnap.empty) {
     const localCurr = loadCurriculumStore();
     await syncCurriculumStoreToCloud(workspaceId, localCurr, new Set<string>(), false);
@@ -566,7 +663,61 @@ export function subscribeWorkspaceCloudData(
     )
   );
 
-  // 2. Students listener
+  // 2. TP Definitions listener
+  const tpDefsQ = query(
+    collection(db, 'workspaces', workspaceId, 'tpDefinitions'),
+    where('workspaceId', '==', workspaceId)
+  );
+  unsubscribes.push(
+    onSnapshot(
+      tpDefsQ,
+      (snap) => {
+        const merged = createInitialTpDefinitionsMap();
+        const localCurrent = loadAllTpDefinitions();
+        ALL_CLASSES.forEach((cls) => {
+          merged[cls] = localCurrent[cls];
+        });
+        const cloudKeys = new Set<string>();
+
+        snap.docs.forEach((docSnap) => {
+          cloudKeys.add(docSnap.id);
+          const d = docSnap.data();
+          const cls = d.kelas as ClassGrade;
+          if (!merged[cls]) return;
+          const cloudList =
+            Array.isArray(d.tpList) && d.tpList.length > 0
+              ? d.tpList
+                  .slice(0, MAX_TP_COUNT)
+                  .map((v: unknown, idx: number) =>
+                    String(v ?? '').trim().slice(0, 300) || `Tujuan Pembelajaran ${idx + 1}`
+                  )
+              : [
+                  typeof d.tp1 === 'string' ? d.tp1 : merged[cls].tp1,
+                  typeof d.tp2 === 'string' ? d.tp2 : merged[cls].tp2,
+                  typeof d.tp3 === 'string' ? d.tp3 : merged[cls].tp3,
+                  typeof d.tp4 === 'string' ? d.tp4 : merged[cls].tp4,
+                ];
+
+          merged[cls] = {
+            kelas: cls,
+            tp1: cloudList[0] ?? '',
+            tp2: cloudList[1] ?? '',
+            tp3: cloudList[2] ?? '',
+            tp4: cloudList[3] ?? '',
+            tpList: cloudList,
+            updatedAt: String(d.clientUpdatedAt || new Date().toISOString()),
+          };
+        });
+
+        saveAllTpDefinitions(merged);
+        callbacks.onTpDefinitions(merged, cloudKeys);
+      },
+      (error) =>
+        handleFirestoreError(error, OperationType.LIST, `workspaces/${workspaceId}/tpDefinitions`)
+    )
+  );
+
+  // 3. Students listener
   const studentsQ = query(
     collection(db, 'workspaces', workspaceId, 'students'),
     where('workspaceId', '==', workspaceId)
@@ -584,33 +735,43 @@ export function subscribeWorkspaceCloudData(
           'Kelas 6': [],
         };
         const cloudIds = new Set<string>();
+        const currentKktp = loadSchoolInfo().kktp;
 
         snap.docs.forEach((docSnap) => {
           cloudIds.add(docSnap.id);
           const d = docSnap.data();
           const cls = d.kelas as ClassGrade;
           if (!byClass[cls]) return;
-          byClass[cls].push({
-            id: String(d.localId || docSnap.id),
-            nis: String(d.nis || ''),
-            name: String(d.name || ''),
-            gender: d.gender === 'P' ? 'P' : 'L',
-            dailyScore: Number(d.dailyScore) || 0,
-            practicalScore: Number(d.practicalScore) || 0,
-            midtermScore: Number(d.midtermScore) || 0,
-            finalScore: Number(d.finalScore) || 0,
-            finalReportScore: Number(d.finalReportScore) || 0,
-            predicate: (['A', 'B', 'C', 'D'].includes(d.predicate)
-              ? d.predicate
-              : 'C') as StudentGrade['predicate'],
-            status: d.status === 'Remedial' ? 'Remedial' : 'Tuntas',
-            notes: d.notes ? String(d.notes) : undefined,
-            heightCm: Number(d.heightCm) > 0 ? Number(d.heightCm) : undefined,
-            weightKg: Number(d.weightKg) > 0 ? Number(d.weightKg) : undefined,
-            favoriteSport: d.favoriteSport ? String(d.favoriteSport) : undefined,
-            isSelfRegistered: Boolean(d.isSelfRegistered),
-            updatedAt: String(d.clientUpdatedAt || new Date().toISOString()),
-          });
+
+          byClass[cls].push(
+            normalizeStudentGrade(
+              {
+                id: String(d.localId || docSnap.id),
+                nis: String(d.nis || ''),
+                name: String(d.name || ''),
+                gender: d.gender === 'P' ? 'P' : 'L',
+                tp1Score: d.tp1Score !== undefined ? Number(d.tp1Score) : undefined,
+                tp2Score: d.tp2Score !== undefined ? Number(d.tp2Score) : undefined,
+                tp3Score: d.tp3Score !== undefined ? Number(d.tp3Score) : undefined,
+                tp4Score: d.tp4Score !== undefined ? Number(d.tp4Score) : undefined,
+                tpScores: Array.isArray(d.tpScores)
+                  ? d.tpScores.map((n: unknown) => Number(n) || 0)
+                  : undefined,
+                dailyScore: Number(d.dailyScore) || 0,
+                practicalScore: Number(d.practicalScore) || 0,
+                midtermScore: Number(d.midtermScore) || 0,
+                finalScore: Number(d.finalScore) || 0,
+                finalReportScore: Number(d.finalReportScore) || 0,
+                notes: d.notes ? String(d.notes) : undefined,
+                heightCm: Number(d.heightCm) > 0 ? Number(d.heightCm) : undefined,
+                weightKg: Number(d.weightKg) > 0 ? Number(d.weightKg) : undefined,
+                favoriteSport: d.favoriteSport ? String(d.favoriteSport) : undefined,
+                isSelfRegistered: Boolean(d.isSelfRegistered),
+                updatedAt: String(d.clientUpdatedAt || new Date().toISOString()),
+              },
+              currentKktp
+            )
+          );
         });
 
         ALL_CLASSES.forEach((cls) => {
@@ -624,7 +785,7 @@ export function subscribeWorkspaceCloudData(
     )
   );
 
-  // 3. Attendance listener
+  // 4. Attendance listener
   const attQ = query(
     collection(db, 'workspaces', workspaceId, 'attendanceSessions'),
     where('workspaceId', '==', workspaceId)
@@ -671,7 +832,7 @@ export function subscribeWorkspaceCloudData(
     )
   );
 
-  // 4. Curriculum meta listener
+  // 5. Curriculum meta listener
   const currMetaQ = query(
     collection(db, 'workspaces', workspaceId, 'curriculumMeta'),
     where('workspaceId', '==', workspaceId)
@@ -700,7 +861,7 @@ export function subscribeWorkspaceCloudData(
     )
   );
 
-  // 5. Curriculum classes listener
+  // 6. Curriculum classes listener
   const currClsQ = query(
     collection(db, 'workspaces', workspaceId, 'curriculumClasses'),
     where('workspaceId', '==', workspaceId)

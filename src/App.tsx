@@ -14,14 +14,18 @@ import { PrintSheet } from './components/PrintSheet';
 import { PrintAttendanceSheet } from './components/PrintAttendanceSheet';
 import { PrintPreviewModal } from './components/PrintPreviewModal';
 import { LearningToolsPanel } from './components/LearningToolsPanel';
+import { TpDefinitionPanel } from './components/TpDefinitionPanel';
 import {
   StudentGrade,
   ClassGrade,
+  ClassTpDefinition,
   SchoolInfo,
   ClassAttendanceSession,
   CurriculumStoreState,
 } from './types';
 import {
+  loadAllTpDefinitions,
+  saveAllTpDefinitions,
   loadClassGrades,
   saveClassGrades,
   loadSchoolInfo,
@@ -43,17 +47,26 @@ import {
   syncClassStudentsToCloud,
   syncCurriculumStoreToCloud,
   syncSchoolInfoToCloud,
+  syncTpDefinitionToCloud,
 } from './utils/cloudSync';
 import {
-  calculateFinalScore,
+  calculateFinalScoreFromList,
   calculatePredicate,
   calculateStatus,
+  calculateTpAverageFromList,
+  getStudentTpScores,
+  getTpListFromDefinition,
+  recalculateStudentWithTpCount,
 } from './utils/gradeCalculations';
 import {
   exportToExcel,
   exportToCsv,
   exportAttendanceToExcel,
 } from './utils/exportExcel';
+import {
+  type PartialTpDefinition,
+  type ParsedClassSheet,
+} from './utils/fileUploadParser';
 import { downloadStandaloneHtmlFile } from './utils/generateStandaloneHtml';
 import {
   AlertCircle,
@@ -82,6 +95,9 @@ export default function App() {
   const [curriculumStore, setCurriculumStore] = useState<CurriculumStoreState>(
     () => loadCurriculumStore()
   );
+  const [tpDefinitions, setTpDefinitions] = useState<
+    Record<ClassGrade, ClassTpDefinition>
+  >(() => loadAllTpDefinitions());
   const [editingStudent, setEditingStudent] = useState<StudentGrade | null>(null);
   const [schoolInfo, setSchoolInfo] = useState<SchoolInfo>(loadSchoolInfo());
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -116,6 +132,7 @@ export default function App() {
   const cloudStudentIdsRef = useRef<Set<string>>(new Set());
   const cloudSessionIdsRef = useRef<Set<string>>(new Set());
   const cloudCurriculumKeysRef = useRef<Set<string>>(new Set());
+  const cloudTpKeysRef = useRef<Set<string>>(new Set());
   const hasCloudSettingsRef = useRef<boolean>(false);
   const hasCloudCurriculumMetaRef = useRef<boolean>(false);
 
@@ -166,6 +183,7 @@ export default function App() {
     cloudStudentIdsRef.current = new Set();
     cloudSessionIdsRef.current = new Set();
     cloudCurriculumKeysRef.current = new Set();
+    cloudTpKeysRef.current = new Set();
     hasCloudSettingsRef.current = false;
     hasCloudCurriculumMetaRef.current = false;
     setCloudSyncStatus('syncing');
@@ -179,6 +197,12 @@ export default function App() {
           onSchoolInfo: (info) => {
             if (!isMounted) return;
             setSchoolInfo(info);
+            setCloudSyncStatus('synced');
+          },
+          onTpDefinitions: (defs, cloudKeys) => {
+            if (!isMounted) return;
+            cloudTpKeysRef.current = cloudKeys;
+            setTpDefinitions(defs);
             setCloudSyncStatus('synced');
           },
           onStudentsByClass: (byClass, cloudIds) => {
@@ -316,7 +340,13 @@ export default function App() {
         hasCloudSettingsRef.current
       );
       hasCloudSettingsRef.current = true;
+      const latestTpMap = loadAllTpDefinitions();
       for (const cls of ALL_CLASSES) {
+        await syncTpDefinitionToCloud(
+          workspaceId,
+          latestTpMap[cls],
+          cloudTpKeysRef.current
+        );
         await syncClassStudentsToCloud(
           workspaceId,
           cls,
@@ -401,23 +431,48 @@ export default function App() {
   const handleQuickUpdateGrade = (
     studentId: string,
     field: GradeScoreField,
-    value: number
+    value: number,
+    tpIndex?: number
   ) => {
     const clamped = Math.min(100, Math.max(0, Number(value) || 0));
+    const activeTpCount = getTpListFromDefinition(
+      tpDefinitions[currentClass]
+    ).length;
+
     const updatedList = students.map((s) => {
       if (s.id !== studentId) return s;
-      const next = {
-        ...s,
-        [field]: clamped,
-      };
-      const finalReportScore = calculateFinalScore(
-        next.dailyScore,
-        next.practicalScore,
-        next.midtermScore,
-        next.finalScore
+
+      const nextTpScores = getStudentTpScores(s, activeTpCount);
+      if (field === 'tpScore' && typeof tpIndex === 'number') {
+        if (tpIndex >= 0 && tpIndex < nextTpScores.length) {
+          nextTpScores[tpIndex] = clamped;
+        }
+      }
+
+      const nextPractical =
+        field === 'practicalScore' ? clamped : s.practicalScore;
+      const nextMidterm = field === 'midtermScore' ? clamped : s.midtermScore;
+      const nextFinal = field === 'finalScore' ? clamped : s.finalScore;
+
+      const dailyScore = calculateTpAverageFromList(nextTpScores);
+      const finalReportScore = calculateFinalScoreFromList(
+        nextTpScores,
+        nextPractical,
+        nextMidterm,
+        nextFinal
       );
+
       return {
-        ...next,
+        ...s,
+        tp1Score: nextTpScores[0] ?? 0,
+        tp2Score: nextTpScores[1] ?? 0,
+        tp3Score: nextTpScores[2] ?? 0,
+        tp4Score: nextTpScores[3] ?? 0,
+        tpScores: nextTpScores,
+        practicalScore: nextPractical,
+        midtermScore: nextMidterm,
+        finalScore: nextFinal,
+        dailyScore,
         finalReportScore,
         predicate: calculatePredicate(finalReportScore),
         status: calculateStatus(finalReportScore, schoolInfo.kktp),
@@ -527,36 +582,126 @@ export default function App() {
     );
   };
 
+  const mergeUploadedStudentsWithExisting = (
+    existingList: StudentGrade[],
+    uploadedStudents: StudentGrade[],
+    mode: 'replace' | 'append'
+  ): StudentGrade[] => {
+    const findMatch = (up: StudentGrade) => {
+      const normName = up.name.trim().toLowerCase();
+      const normNis = (up.nis || '').trim().toLowerCase();
+      return existingList.find(
+        (s) =>
+          (normNis && normNis !== '-' && (s.nis || '').trim().toLowerCase() === normNis) ||
+          s.name.trim().toLowerCase() === normName
+      );
+    };
+
+    const mergeRecord = (existing: StudentGrade, up: StudentGrade): StudentGrade => ({
+      ...existing,
+      ...up,
+      id: existing.id,
+      heightCm: up.heightCm ?? existing.heightCm,
+      weightKg: up.weightKg ?? existing.weightKg,
+      favoriteSport: up.favoriteSport ?? existing.favoriteSport,
+      isSelfRegistered: existing.isSelfRegistered,
+      updatedAt: new Date().toISOString(),
+    });
+
+    if (mode === 'replace') {
+      return uploadedStudents.map((up) => {
+        const match = findMatch(up);
+        return match ? mergeRecord(match, up) : up;
+      });
+    }
+
+    const updatedExisting = [...existingList];
+    const toPrepend: StudentGrade[] = [];
+    uploadedStudents.forEach((up) => {
+      const normName = up.name.trim().toLowerCase();
+      const normNis = (up.nis || '').trim().toLowerCase();
+      const existingIdx = updatedExisting.findIndex(
+        (s) =>
+          (normNis && normNis !== '-' && (s.nis || '').trim().toLowerCase() === normNis) ||
+          s.name.trim().toLowerCase() === normName
+      );
+      if (existingIdx >= 0) {
+        updatedExisting[existingIdx] = mergeRecord(updatedExisting[existingIdx], up);
+      } else {
+        toPrepend.push(up);
+      }
+    });
+    return [...toPrepend, ...updatedExisting];
+  };
+
+  const buildUpdatedTpFromPartial = (
+    targetClass: ClassGrade,
+    prevTp: ClassTpDefinition,
+    detectedTp: PartialTpDefinition
+  ): ClassTpDefinition => {
+    const prevList = getTpListFromDefinition(prevTp);
+    let nextList: string[];
+
+    if (detectedTp.tpList && detectedTp.tpList.length > 0) {
+      nextList = detectedTp.tpList.map(
+        (item, idx) =>
+          item?.trim() || prevList[idx] || `Tujuan Pembelajaran ${idx + 1}`
+      );
+    } else {
+      nextList = [...prevList];
+      if (detectedTp.tp1) nextList[0] = detectedTp.tp1;
+      if (detectedTp.tp2) nextList[1] = detectedTp.tp2;
+      if (detectedTp.tp3) nextList[2] = detectedTp.tp3;
+      if (detectedTp.tp4) nextList[3] = detectedTp.tp4;
+    }
+
+    return {
+      kelas: targetClass,
+      tp1: nextList[0] || prevTp.tp1,
+      tp2: nextList[1] || prevTp.tp2,
+      tp3: nextList[2] || prevTp.tp3,
+      tp4: nextList[3] || prevTp.tp4,
+      tpList: nextList,
+      updatedAt: new Date().toISOString(),
+    };
+  };
+
   // Upload student data per class from Excel/CSV file
   const handleConfirmUpload = (
     targetClass: ClassGrade,
     uploadedStudents: StudentGrade[],
-    mode: 'replace' | 'append'
+    mode: 'replace' | 'append',
+    detectedTp?: PartialTpDefinition
   ) => {
-    let finalList: StudentGrade[];
-    if (mode === 'replace') {
-      finalList = uploadedStudents;
-    } else {
-      const existingList = [...loadClassGrades(targetClass)];
-      const toPrepend: StudentGrade[] = [];
-      uploadedStudents.forEach((up) => {
-        const normName = up.name.trim().toLowerCase();
-        const existingIdx = existingList.findIndex(
-          (s) => s.name.trim().toLowerCase() === normName
-        );
-        if (existingIdx >= 0) {
-          existingList[existingIdx] = {
-            ...existingList[existingIdx],
-            ...up,
-            id: existingList[existingIdx].id,
-            updatedAt: new Date().toISOString(),
-          };
-        } else {
-          toPrepend.push(up);
-        }
-      });
-      finalList = [...toPrepend, ...existingList];
+    let effectiveTp = tpDefinitions[targetClass];
+
+    if (detectedTp && Object.keys(detectedTp).length > 0) {
+      effectiveTp = buildUpdatedTpFromPartial(
+        targetClass,
+        effectiveTp,
+        detectedTp
+      );
+      const nextMap: Record<ClassGrade, ClassTpDefinition> = {
+        ...tpDefinitions,
+        [targetClass]: effectiveTp,
+      };
+      setTpDefinitions(nextMap);
+      saveAllTpDefinitions(nextMap);
+      syncTpDefinitionToCloud(workspaceId, effectiveTp, cloudTpKeysRef.current).catch(
+        () => setCloudSyncStatus('error')
+      );
     }
+
+    const activeTpCount = getTpListFromDefinition(effectiveTp).length;
+    const existingList = loadClassGrades(targetClass);
+    const mergedList = mergeUploadedStudentsWithExisting(
+      existingList,
+      uploadedStudents,
+      mode
+    );
+    const finalList = mergedList.map((s) =>
+      recalculateStudentWithTpCount(s, activeTpCount, schoolInfo.kktp)
+    );
 
     saveClassGrades(targetClass, finalList);
     pushStudentsCloud(targetClass, finalList);
@@ -565,11 +710,74 @@ export default function App() {
     } else {
       setCurrentClass(targetClass);
     }
+
     refreshAllCounts();
     showToast(
-      `Berhasil mengunggah ${uploadedStudents.length} siswa ke ${targetClass} (${
-        mode === 'replace' ? 'Ganti Data' : 'Gabung Data'
+      `Berhasil mengimpor ${uploadedStudents.length} siswa dari Excel ke ${targetClass} (${
+        mode === 'replace' ? 'Sinkron Penuh' : 'Gabung & Perbarui'
       })!`
+    );
+  };
+
+  // Upload multiple classes at once from a multi-sheet Excel workbook
+  const handleConfirmMultiClassUpload = (
+    sheets: ParsedClassSheet[],
+    mode: 'replace' | 'append',
+    applyTpDefinitions: boolean
+  ) => {
+    let totalImported = 0;
+    const nextTpMap: Record<ClassGrade, ClassTpDefinition> = { ...tpDefinitions };
+    let tpUpdated = false;
+
+    sheets.forEach((sheet) => {
+      let effectiveTp = nextTpMap[sheet.classGrade];
+
+      if (
+        applyTpDefinitions &&
+        sheet.detectedTpDefinition &&
+        Object.keys(sheet.detectedTpDefinition).length > 0
+      ) {
+        effectiveTp = buildUpdatedTpFromPartial(
+          sheet.classGrade,
+          effectiveTp,
+          sheet.detectedTpDefinition
+        );
+        nextTpMap[sheet.classGrade] = effectiveTp;
+        tpUpdated = true;
+        syncTpDefinitionToCloud(
+          workspaceId,
+          effectiveTp,
+          cloudTpKeysRef.current
+        ).catch(() => setCloudSyncStatus('error'));
+      }
+
+      const activeTpCount = getTpListFromDefinition(effectiveTp).length;
+      const existingList = loadClassGrades(sheet.classGrade);
+      const mergedList = mergeUploadedStudentsWithExisting(
+        existingList,
+        sheet.students,
+        mode
+      );
+      const finalList = mergedList.map((s) =>
+        recalculateStudentWithTpCount(s, activeTpCount, schoolInfo.kktp)
+      );
+
+      saveClassGrades(sheet.classGrade, finalList);
+      pushStudentsCloud(sheet.classGrade, finalList);
+      if (sheet.classGrade === currentClass) {
+        setStudents(finalList);
+      }
+      totalImported += sheet.students.length;
+    });
+
+    if (tpUpdated) {
+      setTpDefinitions(nextTpMap);
+      saveAllTpDefinitions(nextTpMap);
+    }
+
+    refreshAllCounts();
+    showToast(
+      `Berhasil mengimpor ${totalImported} siswa ke ${sheets.length} kelas dari file Excel!`
     );
   };
 
@@ -642,10 +850,12 @@ export default function App() {
       confirmLabel: 'Ya, Muat Ulang',
       variant: 'primary',
       onConfirm: () => {
-        const sample = (initialSampleData[targetClass] || []).map((s) => ({
-          ...s,
-          status: calculateStatus(s.finalReportScore, schoolInfo.kktp),
-        }));
+        const activeTpCount = getTpListFromDefinition(
+          tpDefinitions[targetClass]
+        ).length;
+        const sample = (initialSampleData[targetClass] || []).map((s) =>
+          recalculateStudentWithTpCount(s, activeTpCount, schoolInfo.kktp)
+        );
         setStudents(sample);
         saveClassGrades(targetClass, sample);
         pushStudentsCloud(targetClass, sample);
@@ -663,7 +873,7 @@ export default function App() {
       showToast('Tidak ada data siswa di kelas ini untuk diekspor.', 'error');
       return;
     }
-    exportToExcel(currentClass, students, schoolInfo);
+    exportToExcel(currentClass, students, schoolInfo, tpDefinitions[currentClass]);
     showToast(`File Excel rekap nilai PJOK ${currentClass} berhasil diunduh.`);
   };
 
@@ -673,7 +883,7 @@ export default function App() {
       showToast('Tidak ada data siswa di kelas ini untuk diekspor.', 'error');
       return;
     }
-    exportToCsv(currentClass, students, schoolInfo);
+    exportToCsv(currentClass, students, schoolInfo, tpDefinitions[currentClass]);
     showToast(`File CSV rekap nilai ${currentClass} berhasil diunduh.`);
   };
 
@@ -764,6 +974,48 @@ export default function App() {
         setCloudSyncStatus('synced');
       })
       .catch(() => setCloudSyncStatus('error'));
+  };
+
+  const handleSaveTpDefinition = (updated: ClassTpDefinition) => {
+    const nextTpList = getTpListFromDefinition(updated);
+    const normalizedUpdated: ClassTpDefinition = {
+      ...updated,
+      tp1: nextTpList[0] || 'Tujuan Pembelajaran 1',
+      tp2: nextTpList[1] || 'Tujuan Pembelajaran 2',
+      tp3: nextTpList[2] || 'Tujuan Pembelajaran 3',
+      tp4: nextTpList[3] || 'Tujuan Pembelajaran 4',
+      tpList: nextTpList,
+      updatedAt: new Date().toISOString(),
+    };
+
+    const nextMap: Record<ClassGrade, ClassTpDefinition> = {
+      ...tpDefinitions,
+      [updated.kelas]: normalizedUpdated,
+    };
+    setTpDefinitions(nextMap);
+    saveAllTpDefinitions(nextMap);
+    setCloudSyncStatus('syncing');
+    syncTpDefinitionToCloud(workspaceId, normalizedUpdated, cloudTpKeysRef.current)
+      .then(() => setCloudSyncStatus('synced'))
+      .catch(() => setCloudSyncStatus('error'));
+
+    // Recalculate all students in this class against the new TP count so averages & Nilai Rapor stay consistent
+    const existingClassStudents =
+      updated.kelas === currentClass ? students : loadClassGrades(updated.kelas);
+    if (existingClassStudents.length > 0) {
+      const recalculated = existingClassStudents.map((s) =>
+        recalculateStudentWithTpCount(s, nextTpList.length, schoolInfo.kktp)
+      );
+      saveClassGrades(updated.kelas, recalculated);
+      pushStudentsCloud(updated.kelas, recalculated);
+      if (updated.kelas === currentClass) {
+        setStudents(recalculated);
+      }
+    }
+
+    showToast(
+      `Tujuan Pembelajaran (${nextTpList.length} TP) untuk ${updated.kelas} berhasil disimpan & nilai siswa disesuaikan.`
+    );
   };
 
   return (
@@ -881,6 +1133,15 @@ export default function App() {
 
         {activeSection === 'grades' ? (
           <>
+            {/* Per-Class Customizable Tujuan Pembelajaran (TP 1-4) */}
+            <TpDefinitionPanel
+              currentClass={currentClass}
+              tpDefinition={tpDefinitions[currentClass]}
+              atpRows={curriculumStore.classes[currentClass]?.atpRows || []}
+              onSaveTpDefinition={handleSaveTpDefinition}
+              onNotify={showToast}
+            />
+
             {/* Class Statistics Overview */}
             <StatsCards students={students} kktp={schoolInfo.kktp} />
 
@@ -889,6 +1150,7 @@ export default function App() {
               currentClass={currentClass}
               students={students}
               kktp={schoolInfo.kktp}
+              tpDefinition={tpDefinitions[currentClass]}
             />
 
             {/* Main 2-Column Work Area */}
@@ -900,6 +1162,9 @@ export default function App() {
                   students={students}
                   editingStudent={editingStudent}
                   kktp={schoolInfo.kktp}
+                  tpDefinition={tpDefinitions[currentClass]}
+                  atpRows={curriculumStore.classes[currentClass]?.atpRows || []}
+                  onUpdateTpDefinition={handleSaveTpDefinition}
                   onSaveStudent={handleSaveStudent}
                   onSelectExistingStudent={(s) => setEditingStudent(s)}
                   onCancelEdit={() => setEditingStudent(null)}
@@ -912,6 +1177,7 @@ export default function App() {
                   currentClass={currentClass}
                   students={students}
                   schoolInfo={schoolInfo}
+                  tpDefinition={tpDefinitions[currentClass]}
                   onEditStudent={(s) => setEditingStudent(s)}
                   onDeleteStudent={handleDeleteStudent}
                   onQuickUpdateGrade={handleQuickUpdateGrade}
@@ -963,6 +1229,7 @@ export default function App() {
             currentClass={currentClass}
             students={students}
             schoolInfo={schoolInfo}
+            tpDefinition={tpDefinitions[currentClass]}
           />
         )}
 
@@ -979,18 +1246,29 @@ export default function App() {
           isOpen={isSelfRegOpen}
           defaultClass={currentClass}
           schoolInfo={schoolInfo}
+          allTpDefinitions={tpDefinitions}
           onClose={() => setIsSelfRegOpen(false)}
           onSaveSelfStudent={handleSaveSelfStudent}
           onBatchAddStudents={handleBatchAddStudents}
         />
 
-        {/* Upload Data Siswa Perkelas Modal */}
+        {/* Upload Data Siswa & Import Nilai Excel Modal */}
         <UploadClassDataModal
           isOpen={isUploadModalOpen}
           defaultClass={currentClass}
           schoolInfo={schoolInfo}
+          allClassStudents={{
+            'Kelas 1': currentClass === 'Kelas 1' ? students : loadClassGrades('Kelas 1'),
+            'Kelas 2': currentClass === 'Kelas 2' ? students : loadClassGrades('Kelas 2'),
+            'Kelas 3': currentClass === 'Kelas 3' ? students : loadClassGrades('Kelas 3'),
+            'Kelas 4': currentClass === 'Kelas 4' ? students : loadClassGrades('Kelas 4'),
+            'Kelas 5': currentClass === 'Kelas 5' ? students : loadClassGrades('Kelas 5'),
+            'Kelas 6': currentClass === 'Kelas 6' ? students : loadClassGrades('Kelas 6'),
+          }}
+          allTpDefinitions={tpDefinitions}
           onClose={() => setIsUploadModalOpen(false)}
           onConfirmUpload={handleConfirmUpload}
+          onConfirmMultiClassUpload={handleConfirmMultiClassUpload}
         />
 
         {/* In-App Confirmation Modal */}
@@ -1015,6 +1293,7 @@ export default function App() {
           students={students}
           sessions={attendanceSessions}
           schoolInfo={schoolInfo}
+          tpDefinition={tpDefinitions[currentClass]}
           onClose={() => setPrintPreviewMode(null)}
           onNotify={showToast}
         />

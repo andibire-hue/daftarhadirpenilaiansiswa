@@ -5,6 +5,7 @@ import {
   ClassGrade,
   SchoolInfo,
   ClassAttendanceSession,
+  ClassTpDefinition,
 } from '../types';
 import { PrintSheet } from './PrintSheet';
 import { PrintAttendanceSheet } from './PrintAttendanceSheet';
@@ -16,6 +17,7 @@ interface PrintPreviewModalProps {
   students: StudentGrade[];
   sessions: ClassAttendanceSession[];
   schoolInfo: SchoolInfo;
+  tpDefinition: ClassTpDefinition;
   onClose: () => void;
   onNotify?: (msg: string, type?: 'success' | 'error') => void;
 }
@@ -27,6 +29,7 @@ export const PrintPreviewModal: React.FC<PrintPreviewModalProps> = ({
   students,
   sessions,
   schoolInfo,
+  tpDefinition,
   onClose,
   onNotify,
 }) => {
@@ -296,6 +299,7 @@ export const PrintPreviewModal: React.FC<PrintPreviewModalProps> = ({
               currentClass={currentClass}
               students={students}
               schoolInfo={schoolInfo}
+              tpDefinition={tpDefinition}
               previewMode
             />
           ) : (

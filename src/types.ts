@@ -3,10 +3,15 @@ export interface StudentGrade {
   nis: string;
   name: string;
   gender: 'L' | 'P';
-  dailyScore: number;    // Nilai Harian / Sumatif Harian (NH)
+  tp1Score: number;       // Tujuan Pembelajaran 1 (TP1)
+  tp2Score: number;       // Tujuan Pembelajaran 2 (TP2)
+  tp3Score: number;       // Tujuan Pembelajaran 3 (TP3)
+  tp4Score: number;       // Tujuan Pembelajaran 4 (TP4)
+  tpScores?: number[];    // Daftar nilai dinamis sesuai jumlah TP di kelas (TP1..TPN)
+  dailyScore: number;     // Rata-rata seluruh TP (kompatibilitas NH)
   practicalScore: number; // Nilai Praktik / Keterampilan (NP)
-  midtermScore: number;  // Nilai Tengah Semester (PTS / STS)
-  finalScore: number;    // Nilai Akhir Semester (PAS / SAS)
+  midtermScore: number;   // Sumatif Tengah Semester (STS)
+  finalScore: number;     // Sumatif Akhir Semester (SAS)
   finalReportScore: number; // Nilai Rapor (NA)
   predicate: 'A' | 'B' | 'C' | 'D';
   status: 'Tuntas' | 'Remedial';
@@ -19,6 +24,16 @@ export interface StudentGrade {
 }
 
 export type ClassGrade = 'Kelas 1' | 'Kelas 2' | 'Kelas 3' | 'Kelas 4' | 'Kelas 5' | 'Kelas 6';
+
+export interface ClassTpDefinition {
+  kelas: ClassGrade;
+  tp1: string;
+  tp2: string;
+  tp3: string;
+  tp4: string;
+  tpList?: string[];      // Daftar nama TP dinamis per kelas (min 1, maks 12)
+  updatedAt: string;
+}
 
 export type AttendanceStatus = 'H' | 'S' | 'I' | 'A';
 
