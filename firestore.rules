@@ -220,7 +220,7 @@ service cloud.firestore {
       allow read, write: if false;
 
       match /settings/{settingId} {
-        allow get: if isValidWorkspaceId(workspaceId) && isValidId(settingId) && existing().workspaceId == workspaceId;
+        allow get: if isValidWorkspaceId(workspaceId) && isValidId(settingId) && (resource == null || existing().workspaceId == workspaceId);
         allow list: if isValidWorkspaceId(workspaceId) && existing().workspaceId == workspaceId;
         allow create: if isValidWorkspaceId(workspaceId) && isValidId(settingId)
           && isValidSchoolSettings(incoming(), workspaceId)
@@ -240,7 +240,7 @@ service cloud.firestore {
       }
 
       match /tpDefinitions/{classKey} {
-        allow get: if isValidWorkspaceId(workspaceId) && isValidId(classKey) && existing().workspaceId == workspaceId;
+        allow get: if isValidWorkspaceId(workspaceId) && isValidId(classKey) && (resource == null || existing().workspaceId == workspaceId);
         allow list: if isValidWorkspaceId(workspaceId) && existing().workspaceId == workspaceId;
         allow create: if isValidWorkspaceId(workspaceId) && isValidId(classKey)
           && isValidTpDefinition(incoming(), workspaceId)
@@ -258,7 +258,7 @@ service cloud.firestore {
       }
 
       match /students/{studentId} {
-        allow get: if isValidWorkspaceId(workspaceId) && isValidId(studentId) && existing().workspaceId == workspaceId;
+        allow get: if isValidWorkspaceId(workspaceId) && isValidId(studentId) && (resource == null || existing().workspaceId == workspaceId);
         allow list: if isValidWorkspaceId(workspaceId) && existing().workspaceId == workspaceId;
         allow create: if isValidWorkspaceId(workspaceId) && isValidId(studentId)
           && isValidStudentGrade(incoming(), workspaceId)
@@ -281,7 +281,7 @@ service cloud.firestore {
       }
 
       match /attendanceSessions/{sessionId} {
-        allow get: if isValidWorkspaceId(workspaceId) && isValidId(sessionId) && existing().workspaceId == workspaceId;
+        allow get: if isValidWorkspaceId(workspaceId) && isValidId(sessionId) && (resource == null || existing().workspaceId == workspaceId);
         allow list: if isValidWorkspaceId(workspaceId) && existing().workspaceId == workspaceId;
         allow create: if isValidWorkspaceId(workspaceId) && isValidId(sessionId)
           && isValidAttendanceSession(incoming(), workspaceId)
@@ -299,7 +299,7 @@ service cloud.firestore {
       }
 
       match /curriculumMeta/{metaId} {
-        allow get: if isValidWorkspaceId(workspaceId) && isValidId(metaId) && existing().workspaceId == workspaceId;
+        allow get: if isValidWorkspaceId(workspaceId) && isValidId(metaId) && (resource == null || existing().workspaceId == workspaceId);
         allow list: if isValidWorkspaceId(workspaceId) && existing().workspaceId == workspaceId;
         allow create: if isValidWorkspaceId(workspaceId) && isValidId(metaId)
           && isValidCurriculumMeta(incoming(), workspaceId)
@@ -317,7 +317,7 @@ service cloud.firestore {
       }
 
       match /curriculumClasses/{classKey} {
-        allow get: if isValidWorkspaceId(workspaceId) && isValidId(classKey) && existing().workspaceId == workspaceId;
+        allow get: if isValidWorkspaceId(workspaceId) && isValidId(classKey) && (resource == null || existing().workspaceId == workspaceId);
         allow list: if isValidWorkspaceId(workspaceId) && existing().workspaceId == workspaceId;
         allow create: if isValidWorkspaceId(workspaceId) && isValidId(classKey)
           && isValidCurriculumClass(incoming(), workspaceId)
