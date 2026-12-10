@@ -25,14 +25,13 @@ import {
   CurriculumStoreState,
 } from './types';
 import {
-  DEFAULT_WORKSPACE_ID,
+  getStarterGradesForClass,
   loadAllTpDefinitions,
   saveAllTpDefinitions,
   loadClassGrades,
   saveClassGrades,
   loadSchoolInfo,
   saveSchoolInfo,
-  initialSampleData,
   loadClassAttendance,
   saveClassAttendance,
 } from './utils/storage';
@@ -945,6 +944,11 @@ export default function App() {
       confirmLabel: 'Ya, Hapus Semua',
       variant: 'danger',
       onConfirm: () => {
+        try {
+          localStorage.setItem(`pjok_ws__${workspaceId}__cleared_${targetClass}`, '1');
+        } catch {
+          // Ignore storage error
+        }
         saveClassGrades(targetClass, [], workspaceId);
         pushStudentsCloud(targetClass, []);
         setStudents([]);
@@ -956,21 +960,29 @@ export default function App() {
     });
   };
 
-  // Reset class sample data (strictly available only on default Lokojuli workspace)
+  // Reset class starter/sample data (unique per school workspace)
   const handleResetClassData = () => {
-    if (workspaceId !== DEFAULT_WORKSPACE_ID) return;
     const targetClass = currentClass;
     setConfirmDialog({
       isOpen: true,
       title: `Muat Ulang Data Contoh ${targetClass}`,
-      message: `Muat ulang contoh data siswa SDN Lokojuli untuk ${targetClass}? Data saat ini di ${targetClass} akan diganti dengan data contoh.`,
+      message: `Muat ulang contoh data siswa & nilai untuk ${targetClass} (${schoolInfo.schoolName})? Data saat ini di ${targetClass} akan diganti dengan data contoh.`,
       confirmLabel: 'Ya, Muat Ulang',
       variant: 'primary',
       onConfirm: () => {
+        try {
+          localStorage.removeItem(`pjok_ws__${workspaceId}__cleared_${targetClass}`);
+        } catch {
+          // Ignore storage error
+        }
         const activeTpCount = getTpListFromDefinition(
           tpDefinitions[targetClass]
         ).length;
-        const sample = (initialSampleData[targetClass] || []).map((s) =>
+        const sample = getStarterGradesForClass(
+          targetClass,
+          workspaceId,
+          schoolInfo.kktp
+        ).map((s) =>
           recalculateStudentWithTpCount(s, activeTpCount, schoolInfo.kktp)
         );
         setStudents(sample);
@@ -1346,11 +1358,7 @@ export default function App() {
                   onExportExcel={handleExportExcel}
                   onExportCsv={handleExportCsv}
                   onPrint={() => setPrintPreviewMode('grades')}
-                  onResetClassData={
-                    workspaceId === DEFAULT_WORKSPACE_ID
-                      ? handleResetClassData
-                      : undefined
-                  }
+                  onResetClassData={handleResetClassData}
                   onClearClassData={handleClearClassData}
                   onOpenSelfRegistration={() => setIsSelfRegOpen(true)}
                   onOpenUploadModal={() => setIsUploadModalOpen(true)}

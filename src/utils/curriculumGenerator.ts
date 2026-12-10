@@ -381,26 +381,297 @@ export function buildCurriculumPackageForClass(
   };
 }
 
+function buildStarterCpRowsForFase(fase: FasePembelajaran): CpRow[] {
+  const sourceLabel = `Standar CP PJOK ${fase}`;
+  if (fase === 'Fase A') {
+    return [
+      {
+        id: `cp_${fase}_1`,
+        no: '1',
+        elemen: 'Terampil Bergerak',
+        capaianPembelajaran:
+          'Peserta didik mempraktikkan keterampilan gerak fundamental (lokomotor, non-lokomotor, manipulatif) dalam berbagai permainan sederhana.',
+        sourceSheet: sourceLabel,
+      },
+      {
+        id: `cp_${fase}_2`,
+        no: '2',
+        elemen: 'Belajar Melalui Gerak',
+        capaianPembelajaran:
+          'Peserta didik menaati peraturan permainan sederhana, bekerja sama, dan menunjukkan sikap sportif bersama teman.',
+        sourceSheet: sourceLabel,
+      },
+      {
+        id: `cp_${fase}_3`,
+        no: '3',
+        elemen: 'Bergaya Hidup Aktif',
+        capaianPembelajaran:
+          'Peserta didik berpartisipasi aktif dalam aktivitas jasmani dengan gembira di lingkungan sekolah maupun rumah.',
+        sourceSheet: sourceLabel,
+      },
+      {
+        id: `cp_${fase}_4`,
+        no: '4',
+        elemen: 'Memilih Hidup yang Menyehatkan',
+        capaianPembelajaran:
+          'Peserta didik mengenal kebiasaan hidup bersih, menjaga kebersihan diri, serta memilih makanan dan minuman sehat.',
+        sourceSheet: sourceLabel,
+      },
+    ];
+  }
+  if (fase === 'Fase B') {
+    return [
+      {
+        id: `cp_${fase}_1`,
+        no: '1',
+        elemen: 'Terampil Bergerak',
+        capaianPembelajaran:
+          'Peserta didik menghaluskan variasi dan kombinasi keterampilan gerak dasar dalam permainan bola besar, bola kecil, atletik, dan senam.',
+        sourceSheet: sourceLabel,
+      },
+      {
+        id: `cp_${fase}_2`,
+        no: '2',
+        elemen: 'Belajar Melalui Gerak',
+        capaianPembelajaran:
+          'Peserta didik menerapkan strategi gerak sederhana, fair play, dan tanggung jawab peran dalam aktivitas kelompok.',
+        sourceSheet: sourceLabel,
+      },
+      {
+        id: `cp_${fase}_3`,
+        no: '3',
+        elemen: 'Bergaya Hidup Aktif',
+        capaianPembelajaran:
+          'Peserta didik berpartisipasi rutin dalam aktivitas kebugaran jasmani untuk menjaga kekuatan, kelenturan, dan daya tahan tubuh.',
+        sourceSheet: sourceLabel,
+      },
+      {
+        id: `cp_${fase}_4`,
+        no: '4',
+        elemen: 'Memilih Hidup yang Menyehatkan',
+        capaianPembelajaran:
+          'Peserta didik menerapkan perilaku hidup bersih, keselamatan berolahraga, serta pemeliharaan kebersihan tubuh dan P3K dasar.',
+        sourceSheet: sourceLabel,
+      },
+    ];
+  }
+  return ATTACHED_KELAS_6_CP_ROWS.map((r, i) => ({
+    ...r,
+    id: `cp_${fase}_${i + 1}`,
+    sourceSheet: sourceLabel,
+  }));
+}
+
+function buildStarterAtpRowsForClass(kelas: ClassGrade): AtpRow[] {
+  const specs: Record<
+    ClassGrade,
+    Array<{ elemen: string; tp: string; materi: string; jp: number }>
+  > = {
+    'Kelas 1': [
+      {
+        elemen: 'Terampil Bergerak',
+        tp: 'Mempraktikkan pola gerak dasar lokomotor (jalan, lari, lompat)',
+        materi: 'Gerak Dasar Lokomotor',
+        jp: 6,
+      },
+      {
+        elemen: 'Terampil Bergerak',
+        tp: 'Mempraktikkan pola gerak dasar non-lokomotor (mengayun, membungkuk, menekuk)',
+        materi: 'Gerak Dasar Non-Lokomotor',
+        jp: 6,
+      },
+      {
+        elemen: 'Belajar Melalui Gerak',
+        tp: 'Mempraktikkan pola gerak dasar manipulatif (melempar dan menangkap bola)',
+        materi: 'Gerak Dasar Manipulatif',
+        jp: 6,
+      },
+      {
+        elemen: 'Memilih Hidup yang Menyehatkan',
+        tp: 'Mengenal aktivitas senam dasar dan kebiasaan hidup bersih & sehat',
+        materi: 'Senam Dasar & Hidup Bersih',
+        jp: 6,
+      },
+    ],
+    'Kelas 2': [
+      {
+        elemen: 'Terampil Bergerak',
+        tp: 'Menjelaskan & mempraktikkan variasi gerak dasar lokomotor dalam permainan sederhana',
+        materi: 'Variasi Gerak Lokomotor',
+        jp: 6,
+      },
+      {
+        elemen: 'Terampil Bergerak',
+        tp: 'Mempraktikkan variasi gerak dasar non-lokomotor dan keseimbangan tubuh',
+        materi: 'Variasi Non-Lokomotor & Keseimbangan',
+        jp: 6,
+      },
+      {
+        elemen: 'Belajar Melalui Gerak',
+        tp: 'Mempraktikkan variasi gerak manipulatif (menggelindingkan, melempar, memukul bola)',
+        materi: 'Variasi Gerak Manipulatif',
+        jp: 6,
+      },
+      {
+        elemen: 'Memilih Hidup yang Menyehatkan',
+        tp: 'Menunjukkan sikap kerja sama, sportivitas, dan menjaga kebersihan diri',
+        materi: 'Sportivitas & Kebersihan Diri',
+        jp: 6,
+      },
+    ],
+    'Kelas 3': [
+      {
+        elemen: 'Terampil Bergerak',
+        tp: 'Mempraktikkan kombinasi gerak dasar lokomotor dalam aktivitas permainan & atletik',
+        materi: 'Kombinasi Lokomotor & Atletik Dasar',
+        jp: 6,
+      },
+      {
+        elemen: 'Terampil Bergerak',
+        tp: 'Mempraktikkan kombinasi gerak non-lokomotor dan kelenturan tubuh',
+        materi: 'Kombinasi Non-Lokomotor & Kelenturan',
+        jp: 6,
+      },
+      {
+        elemen: 'Belajar Melalui Gerak',
+        tp: 'Mempraktikkan kombinasi gerak dasar manipulatif dalam permainan bola besar/kecil',
+        materi: 'Permainan Bola Besar & Kecil',
+        jp: 6,
+      },
+      {
+        elemen: 'Bergaya Hidup Aktif',
+        tp: 'Menerapkan aktivitas kebugaran jasmani ringan dan keselamatan berolahraga',
+        materi: 'Kebugaran Jasmani & Keselamatan',
+        jp: 6,
+      },
+    ],
+    'Kelas 4': [
+      {
+        elemen: 'Terampil Bergerak',
+        tp: 'Menerapkan variasi gerak dasar permainan bola besar & bola kecil secara terkoordinasi',
+        materi: 'Permainan Bola Besar & Kecil',
+        jp: 6,
+      },
+      {
+        elemen: 'Terampil Bergerak',
+        tp: 'Mempraktikkan variasi gerak dasar lari, lompat, dan lempar (atletik dasar)',
+        materi: 'Atletik Dasar (Lari, Lompat, Lempar)',
+        jp: 6,
+      },
+      {
+        elemen: 'Bergaya Hidup Aktif',
+        tp: 'Mempraktikkan rangkaian gerak dasar senam lantai dan gerak berirama sederhana',
+        materi: 'Senam Lantai & Gerak Berirama',
+        jp: 6,
+      },
+      {
+        elemen: 'Memilih Hidup yang Menyehatkan',
+        tp: 'Memahami kebugaran jasmani, pemeliharaan kebersihan alat reproduksi, dan P3K dasar',
+        materi: 'Kebugaran & Kebersihan Diri',
+        jp: 6,
+      },
+    ],
+    'Kelas 5': [
+      {
+        elemen: 'Terampil Bergerak',
+        tp: 'Menerapkan kombinasi gerak spesifik permainan invasi, net, dan lapangan',
+        materi: 'Permainan Invasi, Net & Lapangan',
+        jp: 6,
+      },
+      {
+        elemen: 'Terampil Bergerak',
+        tp: 'Mempraktikkan kombinasi teknik dasar atletik (lari cepat, lompat jauh, lempar roket)',
+        materi: 'Kombinasi Atletik Dasar',
+        jp: 6,
+      },
+      {
+        elemen: 'Bergaya Hidup Aktif',
+        tp: 'Mempraktikkan gerak dominan senam ketangkasan dan senam irama berpasangan/kelompok',
+        materi: 'Senam Ketangkasan & Irama',
+        jp: 6,
+      },
+      {
+        elemen: 'Memilih Hidup yang Menyehatkan',
+        tp: 'Mengukur kebugaran jasmani serta memahami pencegahan bahaya merokok & minuman keras',
+        materi: 'Kebugaran & Pola Hidup Sehat',
+        jp: 6,
+      },
+    ],
+    'Kelas 6': [
+      {
+        elemen: 'Terampil Bergerak',
+        tp: 'Menganalisis & mempraktikkan strategi gerak dalam permainan bola besar dan bola kecil',
+        materi: 'Strategi Permainan Bola Besar & Kecil',
+        jp: 6,
+      },
+      {
+        elemen: 'Terampil Bergerak',
+        tp: 'Mempraktikkan kombinasi gerak lanjutan cabang atletik dan bela diri dasar',
+        materi: 'Atletik Lanjutan & Bela Diri Dasar',
+        jp: 6,
+      },
+      {
+        elemen: 'Bergaya Hidup Aktif',
+        tp: 'Merancang dan mempraktikkan rangkaian gerak senam lantai serta aktivitas ritmik',
+        materi: 'Rangkaian Senam Lantai & Ritmik',
+        jp: 6,
+      },
+      {
+        elemen: 'Memilih Hidup yang Menyehatkan',
+        tp: 'Mengevaluasi kebugaran jasmani pribadi dan pola hidup sehat & keselamatan diri',
+        materi: 'Evaluasi Kebugaran & Pola Hidup Sehat',
+        jp: 6,
+      },
+    ],
+  };
+
+  const rows = specs[kelas] || [];
+  const sourceSheet = `ATP Awal PJOK ${kelas}`;
+  return rows.map((item, idx) => ({
+    id: `atp_init_${kelas.replace(/\s+/g, '')}_${idx + 1}`,
+    no: String(idx + 1),
+    elemen: item.elemen,
+    tujuanPembelajaran: item.tp,
+    lingkupMateri: item.materi,
+    alokasiJp: item.jp,
+    alokasiLabel: `${item.jp} JP`,
+    pertemuanLabel: `Pertemuan ${idx * 3 + 1}–${idx * 3 + 3}`,
+    semesterLabel: 'Semester 1',
+    rawColumns: {},
+    sourceSheet,
+  }));
+}
+
 export function createInitialCurriculumStore(
   schoolInfo?: Partial<SchoolInfo> | null,
   includeLokojuliDefaults: boolean = true
 ): CurriculumStoreState {
   const classes = {} as Record<ClassGrade, ClassCurriculumPackage>;
   ALL_CURRICULUM_CLASSES.forEach((cls) => {
+    const fase = getFaseForClass(cls);
     const initialCp =
       includeLokojuliDefaults && cls === 'Kelas 6'
         ? ATTACHED_KELAS_6_CP_ROWS
-        : [];
+        : includeLokojuliDefaults
+          ? []
+          : buildStarterCpRowsForFase(fase);
+    const initialAtp = includeLokojuliDefaults
+      ? []
+      : buildStarterAtpRowsForClass(cls);
     const cpSheet =
       includeLokojuliDefaults && cls === 'Kelas 6'
         ? 'Lampiran CSV (CP Kelas 6 / Fase C)'
-        : null;
+        : includeLokojuliDefaults
+          ? null
+          : `Standar CP PJOK ${fase}`;
+    const atpSheet = includeLokojuliDefaults ? null : `ATP Awal PJOK ${cls}`;
+
     classes[cls] = buildCurriculumPackageForClass(
       cls,
       initialCp,
-      [],
+      initialAtp,
       cpSheet,
-      null,
+      atpSheet,
       schoolInfo
     );
   });
@@ -408,11 +679,11 @@ export function createInitialCurriculumStore(
   return {
     sourceFileName: includeLokojuliDefaults
       ? 'CP_DAN_ATP_SMS_1_KELAS_1-6_5dc2e806 (Lampiran CSV: CP Kelas 6)'
-      : null,
-    importedAt: includeLokojuliDefaults ? new Date().toISOString() : null,
+      : 'Standar Awal CP & ATP PJOK Kurikulum Merdeka',
+    importedAt: new Date().toISOString(),
     detectedSheets: includeLokojuliDefaults
       ? ['Sheet1 (CP Kelas 6 / Fase C)']
-      : [],
+      : ['CP & ATP Awal Kelas 1–6'],
     classes,
   };
 }

@@ -382,12 +382,24 @@ export async function registerNewSchoolInCloud(params: {
   const cleanCurriculum = createInitialCurriculumStore(schoolInfo, false);
   saveCurriculumStore(cleanCurriculum, candidateId);
 
-  // 2. Persist clean school workspace to Cloud Firestore
+  // 2. Persist clean school workspace (with starter TP & unique starter grades) to Cloud Firestore
   await syncSchoolInfoToCloud(candidateId, schoolInfo, false);
   const tpMap = loadAllTpDefinitions(candidateId);
   const tpKeys = new Set<string>();
   for (const cls of ALL_CLASSES) {
     await syncTpDefinitionToCloud(candidateId, tpMap[cls], tpKeys);
+  }
+  const studentCloudIds = new Set<string>();
+  for (const cls of ALL_CLASSES) {
+    const starterStudents = loadClassGrades(cls, candidateId);
+    if (starterStudents.length > 0) {
+      await syncClassStudentsToCloud(
+        candidateId,
+        cls,
+        starterStudents,
+        studentCloudIds
+      );
+    }
   }
   await syncCurriculumStoreToCloud(
     candidateId,
@@ -1073,7 +1085,19 @@ export async function bootstrapCloudFromLocalIfEmpty(
   if (studentsSnap.empty) {
     const emptySet = new Set<string>();
     for (const cls of ALL_CLASSES) {
-      const localStudents = loadClassGrades(cls, workspaceId);
+      let localStudents = loadClassGrades(cls, workspaceId);
+      // If an earlier version initialized empty [] for a brand-new school without manual clear, seed starter grades
+      if (
+        localStudents.length === 0 &&
+        typeof window !== 'undefined' &&
+        !localStorage.getItem(`pjok_ws__${workspaceId}__cleared_${cls}`)
+      ) {
+        localStudents = loadClassGrades(cls, workspaceId);
+        if (localStudents.length === 0) {
+          localStorage.removeItem(`pjok_ws__${workspaceId}__grades_${cls}`);
+          localStudents = loadClassGrades(cls, workspaceId);
+        }
+      }
       if (localStudents.length > 0) {
         await syncClassStudentsToCloud(
           workspaceId,
@@ -1102,6 +1126,16 @@ export async function bootstrapCloudFromLocalIfEmpty(
   }
 
   // 5. Curriculum (scoped strictly to workspaceId!)
+  const isDefault = !workspaceId || workspaceId === DEFAULT_WORKSPACE_ID;
+  const needsStarterCurriculumUpgrade =
+    !isDefault &&
+    !currMetaSnap.empty &&
+    !String(currMetaSnap.docs[0].data().sourceFileName || '').trim() &&
+    currClsSnap.docs.every((d) => {
+      const rows = d.data().atpRows;
+      return !Array.isArray(rows) || rows.length === 0;
+    });
+
   if (currMetaSnap.empty && currClsSnap.empty) {
     const localCurr = loadCurriculumStore(workspaceId, localInfo);
     await syncCurriculumStoreToCloud(
@@ -1109,6 +1143,16 @@ export async function bootstrapCloudFromLocalIfEmpty(
       localCurr,
       new Set<string>(),
       false
+    );
+  } else if (needsStarterCurriculumUpgrade) {
+    const starterCurr = createInitialCurriculumStore(localInfo, false);
+    saveCurriculumStore(starterCurr, workspaceId);
+    const existingKeys = new Set(currClsSnap.docs.map((d) => d.id));
+    await syncCurriculumStoreToCloud(
+      workspaceId,
+      starterCurr,
+      existingKeys,
+      true
     );
   }
 }
@@ -1153,6 +1197,7 @@ export function subscribeWorkspaceCloudData(
     onSnapshot(
       settingsQ,
       (snap) => {
+        if (snap.empty && snap.metadata.fromCache) return;
         const hasSettings = !snap.empty;
         callbacks.onMetaStatus(hasSettings, hasMeta);
         if (!snap.empty) {
@@ -1200,6 +1245,7 @@ export function subscribeWorkspaceCloudData(
     onSnapshot(
       tpDefsQ,
       (snap) => {
+        if (snap.empty && snap.metadata.fromCache) return;
         const merged = createInitialTpDefinitionsMap();
         const localCurrent = loadAllTpDefinitions(workspaceId);
         ALL_CLASSES.forEach((cls) => {
@@ -1260,6 +1306,7 @@ export function subscribeWorkspaceCloudData(
     onSnapshot(
       studentsQ,
       (snap) => {
+        if (snap.empty && snap.metadata.fromCache) return;
         const byClass: Record<ClassGrade, StudentGrade[]> = {
           'Kelas 1': [],
           'Kelas 2': [],

@@ -36,6 +36,14 @@ export function loadCurriculumStore(
     if (raw) {
       const parsed = JSON.parse(raw) as CurriculumStoreState;
       if (parsed && parsed.classes) {
+        const hasAnyAtp = ALL_CURRICULUM_CLASSES.some(
+          (cls) => (parsed.classes[cls]?.atpRows?.length || 0) > 0
+        );
+        if (!isDefault && !parsed.sourceFileName && !hasAnyAtp) {
+          const upgraded = createInitialCurriculumStore(schoolInfo, false);
+          saveCurriculumStore(upgraded, workspaceId);
+          return upgraded;
+        }
         const classes = { ...parsed.classes };
         ALL_CURRICULUM_CLASSES.forEach((cls) => {
           if (!classes[cls]) {

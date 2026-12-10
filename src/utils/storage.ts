@@ -389,10 +389,130 @@ function createInitialStudent(
   };
 }
 
+const STARTER_MALE_FIRST = [
+  'Ahmad', 'Bagus', 'Candra', 'Dimas', 'Eko', 'Fajar', 'Gilang', 'Hafiz',
+  'Ilham', 'Jaka', 'Kevin', 'Lutfi', 'Maulana', 'Naufal', 'Omar', 'Prasetyo',
+  'Raka', 'Satria', 'Taufik', 'Vino', 'Wahyu', 'Yusuf', 'Zaki', 'Ardian',
+];
+
+const STARTER_FEMALE_FIRST = [
+  'Alya', 'Bunga', 'Citra', 'Dewi', 'Elsa', 'Fitri', 'Gita', 'Hana',
+  'Indah', 'Jihan', 'Kirana', 'Laras', 'Melati', 'Nadia', 'Olivia', 'Putri',
+  'Qonita', 'Rani', 'Salsa', 'Tari', 'Utami', 'Vina', 'Wulan', 'Zahra',
+];
+
+const STARTER_LAST_NAMES = [
+  'Saputra', 'Wibowo', 'Lestari', 'Hidayat', 'Puspita', 'Santoso', 'Permadi',
+  'Maharani', 'Nugroho', 'Pratiwi', 'Gunawan', 'Ramadhan', 'Kusuma', 'Ananda',
+  'Sari', 'Mahendra', 'Kurniawan', 'Rahmawati', 'Purnama', 'Setiawan',
+];
+
+function hashStringSeed(input: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function nextSeededInt(state: { value: number }, min: number, max: number): number {
+  state.value = (Math.imul(state.value, 1664525) + 1013904223) >>> 0;
+  return min + (state.value % (max - min + 1));
+}
+
+export function generateSchoolStarterGrades(
+  workspaceId: string,
+  classGrade: ClassGrade,
+  kktp: number = 70
+): StudentGrade[] {
+  const classNum = Math.max(1, ALL_CLASSES.indexOf(classGrade) + 1);
+  const seedState = {
+    value: hashStringSeed(`${workspaceId}::${classGrade}::starter_v1`),
+  };
+  const wsSlug = workspaceId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 10) || 'sch';
+  const nisBase = 1000 + (hashStringSeed(workspaceId) % 8000) + classNum * 100;
+  const usedNames = new Set<string>();
+  const list: StudentGrade[] = [];
+
+  for (let i = 0; i < 4; i++) {
+    const isFemale = i % 2 === 1;
+    const firstPool = isFemale ? STARTER_FEMALE_FIRST : STARTER_MALE_FIRST;
+    let fullName = '';
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const f = firstPool[nextSeededInt(seedState, 0, firstPool.length - 1)];
+      const l = STARTER_LAST_NAMES[nextSeededInt(seedState, 0, STARTER_LAST_NAMES.length - 1)];
+      const candidate = `${f} ${l}`;
+      if (!usedNames.has(candidate)) {
+        fullName = candidate;
+        usedNames.add(candidate);
+        break;
+      }
+    }
+    if (!fullName) {
+      fullName = `Siswa ${classNum}.${i + 1}`;
+    }
+
+    const tp1 = nextSeededInt(seedState, 68, 94);
+    const tp2 = nextSeededInt(seedState, 68, 95);
+    const tp3 = nextSeededInt(seedState, 70, 94);
+    const tp4 = nextSeededInt(seedState, 69, 95);
+    const tpScores = [tp1, tp2, tp3, tp4];
+    const practical = nextSeededInt(seedState, 72, 95);
+    const midterm = nextSeededInt(seedState, 66, 92);
+    const final = nextSeededInt(seedState, 68, 94);
+
+    const dailyScore = calculateTpAverageFromList(tpScores);
+    const finalReportScore = calculateFinalScoreFromList(
+      tpScores,
+      practical,
+      midterm,
+      final
+    );
+
+    list.push({
+      id: `std_${wsSlug}_k${classNum}_${i + 1}`,
+      nis: String(nisBase + i + 1),
+      name: fullName,
+      gender: isFemale ? 'P' : 'L',
+      tp1Score: tp1,
+      tp2Score: tp2,
+      tp3Score: tp3,
+      tp4Score: tp4,
+      tpScores,
+      dailyScore,
+      practicalScore: practical,
+      midtermScore: midterm,
+      finalScore: final,
+      finalReportScore,
+      predicate: calculatePredicate(finalReportScore),
+      status: calculateStatus(finalReportScore, kktp),
+      notes: 'Contoh awal (silakan edit atau hapus jika sudah siap isi data asli)',
+      updatedAt: new Date().toISOString(),
+    });
+  }
+
+  return list;
+}
+
+export function getStarterGradesForClass(
+  classGrade: ClassGrade,
+  workspaceId: string = DEFAULT_WORKSPACE_ID,
+  kktp: number = 70
+): StudentGrade[] {
+  if (isDefaultWorkspace(workspaceId)) {
+    return (initialSampleData[classGrade] || []).map((s) =>
+      normalizeStudentGrade(s, kktp)
+    );
+  }
+  return generateSchoolStarterGrades(workspaceId, classGrade, kktp);
+}
+
 export function loadClassGrades(
   classGrade: ClassGrade,
   workspaceId: string = DEFAULT_WORKSPACE_ID
 ): StudentGrade[] {
+  const kktp = loadSchoolInfo(workspaceId).kktp;
   try {
     let raw = localStorage.getItem(scopedKey(workspaceId, `grades_${classGrade}`));
     if (!raw && isDefaultWorkspace(workspaceId)) {
@@ -404,10 +524,9 @@ export function loadClassGrades(
         );
       }
     }
-    if (raw) {
+    if (raw !== null) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        const kktp = loadSchoolInfo(workspaceId).kktp;
         return parsed.map((item) => normalizeStudentGrade(item, kktp));
       }
     }
@@ -415,13 +534,10 @@ export function loadClassGrades(
     console.error('Error reading localStorage:', err);
   }
 
-  // Only default Lokojuli workspace seeds sample data; other schools start cleanly empty!
-  if (isDefaultWorkspace(workspaceId)) {
-    const initial = initialSampleData[classGrade] || [];
-    saveClassGrades(classGrade, initial, workspaceId);
-    return initial;
-  }
-  return [];
+  // Seed initial starter grade data when this class has never been initialized in this workspace
+  const initial = getStarterGradesForClass(classGrade, workspaceId, kktp);
+  saveClassGrades(classGrade, initial, workspaceId);
+  return initial;
 }
 
 export function saveClassGrades(
@@ -533,7 +649,7 @@ export function saveClassAttendance(
 }
 
 /**
- * Seeds clean, isolated local storage when registering a brand new school workspace.
+ * Seeds isolated local storage with unique school starter grades and TP definitions when registering a new school.
  */
 export function initializeLocalSchoolWorkspace(
   workspaceId: string,
@@ -543,7 +659,12 @@ export function initializeLocalSchoolWorkspace(
   const tpMap = createInitialTpDefinitionsMap();
   saveAllTpDefinitions(tpMap, workspaceId);
   ALL_CLASSES.forEach((cls) => {
-    saveClassGrades(cls, [], workspaceId);
+    const starterGrades = getStarterGradesForClass(
+      cls,
+      workspaceId,
+      schoolInfo.kktp
+    );
+    saveClassGrades(cls, starterGrades, workspaceId);
     saveClassAttendance(cls, [], workspaceId);
   });
 }
